@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pipoca</title>
+<meta name="description" content="Sugestões de filmes, séries, animações, animes e documentários para a casa: arraste para a direita o que quer ver, para a esquerda o que já viu.">
+<meta name="theme-color" content="#17080d">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Pipoca">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="preconnect" href="https://image.tmdb.org">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#17080d;--panel:#26101a;--line:#3b1b29;--ink:#fbeff2;--mut:#c9a9b4;--quero:#ff4d6d;--visto:#3fd0c9;--fora:#8f7f86;--star:#ffd166;--disp:Anton,Impact,'Arial Narrow',sans-serif}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent;-webkit-text-size-adjust:100%}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+button:focus-visible,input:focus-visible,a:focus-visible{outline:3px solid var(--star);outline-offset:2px}
+h1,h2,h3{margin:0;font-weight:400;line-height:1.05}
+.tela{height:100%;max-width:540px;margin:0 auto;display:flex;flex-direction:column}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+.porta{justify-content:center;padding:max(24px,env(safe-area-inset-top)) 24px max(24px,env(safe-area-inset-bottom));gap:18px}
+.porta .logo{font-size:64px}
+.porta p{margin:0;color:var(--mut)}
+.porta form{display:grid;gap:12px}
+.porta label{display:grid;gap:6px;font-weight:600;font-size:15px}
+.porta input{min-height:50px;font:16px Figtree,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:0 14px}
+.forte{min-height:52px;border-radius:14px;background:var(--quero);color:#fff;font-weight:800;font-size:17px}
+.erro{color:#ff8fa3;font-weight:600;min-height:1.5em}
+.logo{font:400 34px/1 var(--disp);letter-spacing:.5px;color:var(--ink)}
+.logo b{color:var(--quero);font-weight:400}
+.escolha{display:grid;gap:10px}
+.escolha button{display:flex;align-items:center;gap:14px;min-height:64px;padding:10px 14px;border-radius:16px;background:var(--panel);font-weight:800;font-size:19px;text-align:left}
+.av{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:16px;color:#1a0a10;flex:none}
+.escolha .av{width:44px;height:44px;font-size:20px}
+.giro{width:36px;height:36px;border:4px solid var(--line);border-top-color:var(--quero);border-radius:50%;animation:gira 1s linear infinite;margin:0 auto}
+@keyframes gira{to{transform:rotate(1turn)}}
+</style>
+<section class="tela porta" id="telaCarregando"><div class="giro" role="status" aria-label="Carregando"></div></section>
+
+<section class="tela porta" id="telaErro" hidden>
+  <h1 class="logo">Pipoca<b>.</b></h1>
+  <p id="erroTexto">Não consegui abrir o app.</p>
+  <button class="forte" id="bTentar">Tentar de novo</button>
+</section>
+
+<section class="tela porta" id="telaEntrar" hidden>
+  <h1 class="logo">Pipoca<b>.</b></h1>
+  <p>Entre com a conta da casa. Você só faz isso uma vez em cada celular.</p>
+  <form id="fEntrar">
+    <label>E-mail da casa<input id="email" type="email" autocomplete="username" required></label>
+    <label>Senha<input id="senha" type="password" autocomplete="current-password" required></label>
+    <p class="erro" id="erroEntrar" role="alert"></p>
+    <button class="forte" type="submit">Entrar</button>
+  </form>
+</section>
+
+<section class="tela porta" id="telaChave" hidden>
+  <h1 class="logo">Pipoca<b>.</b></h1>
+  <p>Falta só a chave do TMDB, que traz os filmes, os cartazes e os trailers. Ela fica guardada no banco da casa, então ninguém mais precisa colar.</p>
+  <form id="fChave">
+    <label>Chave de leitura da API do TMDB<input id="chave" type="password" autocomplete="off" spellcheck="false" required></label>
+    <p class="erro" id="erroChave" role="alert"></p>
+    <button class="forte" type="submit">Salvar e começar</button>
+  </form>
+  <p style="font-size:14px">No site do TMDB: Configurações, API, e copie o "Token de leitura da API".</p>
+</section>
+
+<section class="tela porta" id="telaQuem" hidden>
+  <h1 class="logo">Pipoca<b>.</b></h1>
+  <p>Quem usa este celular?</p>
+  <div class="escolha" id="escolhaQuem"></div>
+</section>
+
+<div class="tela" id="telaApp" hidden>
+<style>
+.top{display:flex;align-items:center;justify-content:space-between;padding:max(10px,env(safe-area-inset-top)) 16px 4px}
+.quem{display:flex;align-items:center;gap:8px;padding:5px 12px 5px 5px;border-radius:99px;background:var(--panel);min-height:44px;font-weight:600}
+.quem .av{width:32px;height:32px;font-size:15px}
+.demo{margin:0 16px;padding:6px 12px;border-radius:10px;background:var(--panel);color:var(--star);font-size:13px}
+.filtros{display:flex;gap:8px;overflow-x:auto;padding:8px 16px 10px;scrollbar-width:none}
+.filtros::-webkit-scrollbar{display:none}
+.chip{flex:none;padding:8px 14px;border-radius:99px;border:1px solid var(--line);color:var(--mut);font-weight:600;font-size:15px;min-height:40px}
+.chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+</style>
+<header class="top">
+  <h1 class="logo">Pipoca<b>.</b></h1>
+  <button class="quem" id="quem" aria-label="Trocar quem está escolhendo"><span class="av" id="quemAv"></span><span id="quemNome"></span></button>
+</header>
+<p class="demo" id="avisoDemo" hidden>Modo demonstração: títulos de exemplo, salvos só neste aparelho.</p>
+<nav class="filtros" id="filtros" aria-label="Filtrar por tipo"></nav>
+
+<style>
+.view{flex:1;display:flex;flex-direction:column;overflow:hidden}
+.deck{position:relative;flex:1;margin:0 16px;min-height:280px}
+.card{position:absolute;inset:0;margin:auto;height:100%;max-height:620px;aspect-ratio:2/3;max-width:100%;border-radius:22px;overflow:hidden;background:#000;box-shadow:0 18px 40px rgba(0,0,0,.55);touch-action:none;user-select:none;-webkit-user-select:none;transition:transform .25s ease;will-change:transform}
+.card.b1{transform:translateY(12px) scale(.95);filter:brightness(.7)}
+.card.b2{transform:translateY(24px) scale(.9);filter:brightness(.5)}
+.card.drag{transition:none}
+.art,.art svg,.art img{position:absolute;inset:0;width:100%;height:100%;display:block;object-fit:cover}
+.sombra{position:absolute;inset:0;background:linear-gradient(transparent 45%,rgba(0,0,0,.88))}
+.cap{position:absolute;left:0;right:0;bottom:0;padding:18px 18px 20px;pointer-events:none}
+.cap h2{font:400 clamp(32px,8.5vw,44px)/1.02 var(--disp);text-shadow:0 2px 12px rgba(0,0,0,.6);overflow-wrap:anywhere}
+.cap .meta{margin:8px 0 0;color:#f3dfe5;font-size:15px}
+.badge{display:inline-block;margin:0 0 10px;padding:4px 10px;border-radius:99px;background:var(--quero);color:#fff;font-size:14px;font-weight:700}
+.info{position:absolute;top:12px;right:12px;width:44px;height:44px;border-radius:50%;background:rgba(0,0,0,.5);display:grid;place-items:center}
+.stamp{position:absolute;top:26px;padding:6px 14px;border:4px solid;border-radius:12px;font:400 30px/1 var(--disp);opacity:0;pointer-events:none;background:rgba(0,0,0,.25)}
+.sq{left:20px;color:var(--quero);transform:rotate(-12deg)}
+.sv{right:20px;color:var(--visto);transform:rotate(12deg)}
+.sp{left:50%;top:40%;translate:-50% 0;color:var(--star)}
+.vazio{position:absolute;inset:0;display:grid;place-content:center;text-align:center;gap:14px;padding:24px;border:2px dashed var(--line);border-radius:22px;color:var(--mut)}
+.vazio h3{font:400 30px/1.05 var(--disp);color:var(--ink)}
+.ctrl{display:flex;align-items:center;justify-content:center;gap:18px;padding:16px 16px 4px}
+.rb{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;background:var(--panel);border:2px solid var(--line);transition:transform .15s}
+.rb:active{transform:scale(.92)}
+.rb.sm{width:50px;height:50px}
+.rb.v{color:var(--visto)}.rb.q{color:var(--quero)}.rb.f{color:var(--fora)}
+.mini{display:flex;justify-content:space-between;padding:0 20px 6px;font-size:14px}
+.mini button{display:flex;align-items:center;gap:6px;min-height:40px;color:var(--mut)}
+</style>
+<main class="view" id="v-descobrir">
+  <div class="deck" id="deck"></div>
+  <div class="ctrl">
+    <button class="rb v" id="bVisto" aria-label="Já vi"><svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><path d="M9 12l2 2 4-4"/></svg></button>
+    <button class="rb sm f" id="bFora" aria-label="Não tenho interesse"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18M8 6V4h8v2M6 6l1 14h10l1-14M10 10v7M14 10v7"/></svg></button>
+    <button class="rb q" id="bQuero" aria-label="Quero ver"><svg width="30" height="30" viewBox="0 0 24 24" fill="currentColor"><path d="M12 21s-7.5-4.6-9.6-9.2C.9 8.4 3 4.5 6.7 4.5c2.2 0 3.9 1.3 5.3 3.1 1.4-1.8 3.1-3.1 5.3-3.1 3.7 0 5.8 3.9 4.3 7.3C19.5 16.4 12 21 12 21z"/></svg></button>
+  </div>
+  <div class="mini">
+    <button id="bDesfazer"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M9 14L4 9l5-5"/><path d="M4 9h10a6 6 0 010 12h-3"/></svg>Desfazer</button>
+    <button id="bPular">Pular<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+  </div>
+</main>
+
+<style>
+.pad{padding:4px 16px 16px;overflow-y:auto;flex:1}
+.seg{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;background:var(--panel);padding:5px;border-radius:14px;margin:4px 0 14px}
+.seg button{min-height:44px;border-radius:10px;font-weight:600;color:var(--mut);font-size:15px}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.row{display:flex;gap:12px;align-items:center;padding:8px;border-radius:14px;width:100%;text-align:left}
+.row:hover{background:var(--panel)}
+.th{position:relative;width:52px;height:78px;border-radius:8px;overflow:hidden;flex:none;background:var(--panel)}
+.th img,.th svg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.row h3{font:700 17px/1.2 Figtree,sans-serif}
+.row p{margin:2px 0 0;color:var(--mut);font-size:14px}
+.stars{color:var(--star);letter-spacing:2px}
+.nada{color:var(--mut);padding:24px 8px;text-align:center}
+</style>
+<section class="view" id="v-lista" hidden>
+  <div class="pad">
+    <div class="seg" id="seg"></div>
+    <div id="lista"></div>
+  </div>
+</section>
+
+<style>
+.casa h3.t{font:400 30px/1.05 var(--disp);margin:10px 0 4px}
+.casa .sub{margin:0 0 10px;color:var(--mut);font-size:15px}
+.gente{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:8px}
+.pessoa{background:var(--panel);border-radius:14px;padding:12px;text-align:center}
+.pessoa .av{margin:0 auto 6px;width:40px;height:40px;font-size:18px;color:#1a0a10}
+.pessoa b{display:block;font-size:15px}
+.pessoa span{display:block;color:var(--mut);font-size:13px}
+.avs{display:flex;margin-top:6px}
+.avs .av{width:24px;height:24px;font-size:12px;margin-right:-6px;border:2px solid var(--bg);color:#1a0a10}
+.bar{display:block;height:8px;border-radius:9px;background:var(--line);margin-top:6px;overflow:hidden}
+.bar i{display:block;height:100%;background:var(--star);border-radius:9px}
+.nota{font:400 28px/1 var(--disp);color:var(--star);flex:none;margin-left:auto;padding-left:8px}
+.tmdb{margin:26px 0 8px;color:var(--mut);font-size:13px;text-align:center}
+</style>
+<section class="view casa" id="v-casa" hidden>
+  <div class="pad">
+    <div class="gente" id="gente"></div>
+    <h3 class="t">Pra ver juntos</h3>
+    <p class="sub">Títulos que mais de uma pessoa quer ver.</p>
+    <div id="juntos"></div>
+    <h3 class="t">Nota da casa</h3>
+    <p class="sub">A média das notas de quem já viu.</p>
+    <div id="ranking"></div>
+    <p class="tmdb">Filmes, séries, cartazes e elenco vêm do TMDB. Este app usa a API do TMDB, mas não é endossado nem certificado pelo TMDB.</p>
+  </div>
+</section>
+
+<style>
+.tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--line);background:var(--bg);padding-bottom:env(safe-area-inset-bottom,0px)}
+.tabs button{min-height:58px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--mut);font-size:13px;font-weight:600}
+.tabs button[aria-pressed=true]{color:var(--ink)}
+.tabs button[aria-pressed=true] svg{color:var(--quero)}
+</style>
+<nav class="tabs" aria-label="Seções">
+  <button id="t-descobrir" aria-pressed="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="3"/><path d="M9 3l-5 2v14l5 2"/></svg>Descobrir</button>
+  <button id="t-lista" aria-pressed="false"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/></svg>Minha lista</button>
+  <button id="t-casa" aria-pressed="false"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M3 11l9-7 9 7v9a1 1 0 01-1 1h-5v-6H9v6H4a1 1 0 01-1-1z"/></svg>Casa</button>
+</nav>
+</div>
+
+<style>
+.fundo{position:fixed;inset:0;background:rgba(10,3,6,.72);display:flex;align-items:flex-end;justify-content:center;z-index:9}
+.sheet{width:100%;max-width:540px;max-height:92%;overflow-y:auto;background:var(--panel);border-radius:22px 22px 0 0;padding-bottom:max(20px,env(safe-area-inset-bottom,0px))}
+.capa{position:relative;height:220px;overflow:hidden;background:#000}
+.capa img,.capa svg{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.capa .cap{padding:16px 20px}
+.capa .cap h2{font-size:38px}
+.fechar{position:absolute;top:12px;right:12px;width:44px;height:44px;border-radius:50%;background:rgba(0,0,0,.55);display:grid;place-items:center;z-index:2}
+.corpo{padding:16px 20px 4px}
+.corpo .orig{margin:0;color:var(--mut);font-size:15px}
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.tags span{padding:4px 10px;border-radius:99px;background:var(--line);font-size:14px}
+.sin{margin:0 0 14px;font-size:17px}
+.corpo h4{margin:16px 0 8px;font-size:14px;color:var(--mut);font-weight:600}
+.elenco{display:flex;gap:10px;overflow-x:auto;padding-bottom:6px;scrollbar-width:none}
+.elenco a{flex:none;width:84px;color:var(--ink);text-decoration:none;font-size:13px;line-height:1.25;text-align:center}
+.elenco .ft{display:block;width:72px;height:72px;margin:0 auto 6px;border-radius:50%;overflow:hidden;background:var(--line);display:grid;place-items:center;font-weight:800}
+.elenco .ft img{width:100%;height:100%;object-fit:cover}
+.elenco small{display:block;color:var(--mut)}
+.trailer{display:flex;align-items:center;justify-content:center;gap:10px;margin:18px 0 6px;min-height:50px;border-radius:14px;background:#ff0033;color:#fff;font-weight:800;text-decoration:none}
+.acoes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:12px}
+.acoes button{min-height:48px;border-radius:12px;background:var(--bg);font-weight:700;font-size:15px;border:2px solid transparent}
+.acoes button[aria-pressed=true]{border-color:currentColor}
+.acoes .q{color:var(--quero)}.acoes .v{color:var(--visto)}.acoes .f{color:var(--fora)}
+.nacasa{margin:14px 0 0;padding:12px;border-radius:12px;background:var(--bg);color:var(--mut);font-size:15px}
+.box{padding:24px 20px 8px;text-align:center}
+.box h3{font:400 30px/1.05 var(--disp);margin-bottom:6px}
+.box p{margin:0 0 14px;color:var(--mut)}
+.estrelas{display:flex;justify-content:center;gap:4px;margin:8px 0 14px}
+.estrelas button{width:52px;height:52px;display:grid;place-items:center;color:var(--line)}
+.estrelas button.on{color:var(--star)}
+.lin{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
+.lin button{min-height:48px;padding:0 20px;border-radius:12px;background:var(--bg);font-weight:700}
+.lin button.forte{background:var(--quero);color:#fff}
+.perf{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
+.perf input{flex:1;min-height:44px;font:16px Figtree,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:0 12px}
+.perf button{min-height:44px;padding:0 14px;border-radius:10px;background:var(--bg);font-weight:700}
+.perf button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom,0px));translate:-50% 0;max-width:calc(100% - 32px);padding:12px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font-weight:600;z-index:20;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+</style>
+<div class="fundo" id="fundo" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="config.js"></script>
+<script src="vendor/supabase.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

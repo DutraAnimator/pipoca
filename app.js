@@ -1,0 +1,646 @@
+// Pipoca: sugestões de filmes e séries para a casa.
+// Dados de filmes: TMDB. Listas e notas da casa: Supabase.
+// Sem chaves em config.js (ou com ?demo no endereço), roda em modo demonstração.
+(() => {
+'use strict';
+
+const CFG = window.PIPOCA_CONFIG || {};
+const DEMO = new URLSearchParams(location.search).has('demo') || !CFG.supabaseUrl || !CFG.supabaseKey;
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+};
+const IMG = 'https://image.tmdb.org/t/p/';
+const img = (path, size) => (typeof path === 'string' && /^\/[\w.-]+$/.test(path)) ? IMG + size + path : null;
+
+const GEN = { 28: 'Ação', 12: 'Aventura', 16: 'Animação', 35: 'Comédia', 80: 'Crime', 99: 'Documentário', 18: 'Drama', 10751: 'Família', 14: 'Fantasia', 36: 'História', 27: 'Terror', 10402: 'Música', 9648: 'Mistério', 10749: 'Romance', 878: 'Ficção científica', 10770: 'Filme de TV', 53: 'Suspense', 10752: 'Guerra', 37: 'Faroeste', 10759: 'Ação e aventura', 10762: 'Infantil', 10763: 'Notícias', 10764: 'Reality', 10765: 'Ficção e fantasia', 10766: 'Novela', 10767: 'Talk show', 10768: 'Guerra e política' };
+const SEMTV = [10763, 10764, 10766, 10767];
+const FILTROS = [['tudo', 'Tudo'], ['filme', 'Filmes'], ['serie', 'Séries'], ['animacao', 'Animação'], ['anime', 'Anime'], ['doc', 'Documentários']];
+
+// De onde vêm as sugestões de cada filtro (o app alterna entre elas)
+const DISC = (m, extra) => ({ path: '/discover/' + m, midia: m, params: { sort_by: 'popularity.desc', 'vote_count.gte': m === 'movie' ? 100 : 50, include_adult: false, ...extra } });
+const SEM = SEMTV.join(',');
+const FONTES = {
+  tudo: [{ path: '/trending/all/week' }, { path: '/movie/now_playing', midia: 'movie' }, DISC('movie'), DISC('tv', { without_genres: SEM }), DISC('movie', { sort_by: 'vote_count.desc' }), DISC('tv', { sort_by: 'vote_count.desc', without_genres: SEM })],
+  filme: [{ path: '/trending/movie/week', midia: 'movie' }, { path: '/movie/now_playing', midia: 'movie' }, DISC('movie', { without_genres: '16,99' }), DISC('movie', { sort_by: 'vote_count.desc', without_genres: '16,99' })],
+  serie: [{ path: '/trending/tv/week', midia: 'tv' }, DISC('tv', { without_genres: '16,99,' + SEM }), DISC('tv', { sort_by: 'vote_count.desc', without_genres: '16,99,' + SEM })],
+  animacao: [DISC('movie', { with_genres: '16' }), DISC('movie', { with_genres: '16', sort_by: 'vote_count.desc' }), DISC('tv', { with_genres: '16', sort_by: 'vote_count.desc' })],
+  anime: [DISC('tv', { with_genres: '16', with_original_language: 'ja' }), DISC('tv', { with_genres: '16', with_original_language: 'ja', sort_by: 'vote_count.desc' }), DISC('movie', { with_genres: '16', with_original_language: 'ja', sort_by: 'vote_count.desc' })],
+  doc: [DISC('movie', { with_genres: '99', 'vote_count.gte': 30 }), DISC('movie', { with_genres: '99', sort_by: 'vote_count.desc' }), DISC('tv', { with_genres: '99', sort_by: 'vote_count.desc', 'vote_count.gte': 20 })]
+};
+const tem = (x, g) => x.generos.includes(g);
+const PRED = {
+  tudo: x => !x.generos.some(g => SEMTV.includes(g)),
+  filme: x => x.midia === 'movie' && !tem(x, 16) && !tem(x, 99),
+  serie: x => x.midia === 'tv' && !tem(x, 16) && !tem(x, 99) && !x.generos.some(g => SEMTV.includes(g)),
+  animacao: x => tem(x, 16) && x.lingua !== 'ja',
+  anime: x => tem(x, 16) && x.lingua === 'ja',
+  doc: x => tem(x, 99)
+};
+
+// ---------- Banco da casa
+function bancoSupabase() {
+  const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true } });
+  const ok = r => { if (r.error) throw r.error; return r.data; };
+  return {
+    async sessao() { const { data } = await sb.auth.getSession(); return !!data.session; },
+    async entrar(email, senha) { const r = await sb.auth.signInWithPassword({ email, password: senha }); if (r.error) throw r.error; },
+    async sair() { await sb.auth.signOut(); },
+    async perfis() { return ok(await sb.from('perfis').select('*').order('ordem')); },
+    async renomear(id, nome) { ok(await sb.from('perfis').update({ nome }).eq('id', id)); },
+    async marcacoes() {
+      const todas = [];
+      for (let i = 0; ; i += 1000) {
+        const parte = ok(await sb.from('marcacoes').select('*').range(i, i + 999));
+        todas.push(...parte);
+        if (parte.length < 1000) break;
+      }
+      return todas;
+    },
+    async gravar(row) { ok(await sb.from('marcacoes').upsert(row, { onConflict: 'perfil,midia,tmdb_id' })); },
+    async gravarVarios(rows) { for (let i = 0; i < rows.length; i += 200) ok(await sb.from('marcacoes').upsert(rows.slice(i, i + 200), { onConflict: 'perfil,midia,tmdb_id' })); },
+    async apagar(p, m, id) { ok(await sb.from('marcacoes').delete().eq('perfil', p).eq('midia', m).eq('tmdb_id', id)); },
+    async lerConfig(ch) { const d = ok(await sb.from('config').select('valor').eq('chave', ch).maybeSingle()); return d ? d.valor : null; },
+    async gravarConfig(ch, v) { ok(await sb.from('config').upsert({ chave: ch, valor: v })); },
+    ouvir(cb) { sb.channel('casa').on('postgres_changes', { event: '*', schema: 'public', table: 'marcacoes' }, cb).subscribe(); }
+  };
+}
+function bancoDemo() {
+  const K = 'pipoca.demo';
+  const db = LS.get(K, null) || { perfis: [{ id: 'r', nome: 'Rodrigo', cor: '#ff8a5b', ordem: 1 }, { id: 'c', nome: 'Carol', cor: '#ff7eb6', ordem: 2 }, { id: 'g', nome: 'Gabriel', cor: '#5ec8ff', ordem: 3 }], marc: [] };
+  const salva = () => LS.set(K, db);
+  const igual = (r, p, m, id) => r.perfil === p && r.midia === m && r.tmdb_id === id;
+  return {
+    async sessao() { return true; }, async entrar() {}, async sair() {},
+    async perfis() { return db.perfis.map(p => ({ ...p })); },
+    async renomear(id, nome) { const p = db.perfis.find(x => x.id === id); if (p) p.nome = nome; salva(); },
+    async marcacoes() { return db.marc.map(r => ({ ...r })); },
+    async gravar(row) { db.marc = db.marc.filter(r => !igual(r, row.perfil, row.midia, row.tmdb_id)); db.marc.push({ ...row }); salva(); },
+    async gravarVarios(rows) { for (const row of rows) { db.marc = db.marc.filter(r => !igual(r, row.perfil, row.midia, row.tmdb_id)); db.marc.push({ ...row }); } salva(); },
+    async apagar(p, m, id) { db.marc = db.marc.filter(r => !igual(r, p, m, id)); salva(); },
+    async lerConfig() { return 'demo'; }, async gravarConfig() {}, ouvir() {}
+  };
+}
+const B = DEMO ? bancoDemo() : bancoSupabase();
+
+// ---------- TMDB
+let TOKEN = null;
+async function tmdb(path, params = {}) {
+  if (DEMO) return tmdbDemo(path, params);
+  const q = new URLSearchParams({ language: 'pt-BR', ...params });
+  const h = { accept: 'application/json' };
+  if (TOKEN.length > 40) h.Authorization = 'Bearer ' + TOKEN; else q.set('api_key', TOKEN);
+  const r = await fetch('https://api.themoviedb.org/3' + path + '?' + q, { headers: h });
+  if (r.status === 401) { const e = new Error('chave'); e.chave = true; throw e; }
+  if (!r.ok) throw new Error('TMDB ' + r.status);
+  return r.json();
+}
+const norm = (r, midia) => {
+  const m = midia || r.media_type;
+  if (m !== 'movie' && m !== 'tv') return null;
+  const data = (m === 'movie' ? r.release_date : r.first_air_date) || '';
+  return {
+    midia: m, id: r.id, titulo: (m === 'movie' ? r.title : r.name) || '', orig: (m === 'movie' ? r.original_title : r.original_name) || '',
+    ano: data ? +data.slice(0, 4) : null, poster: r.poster_path || null, fundo: r.backdrop_path || null,
+    generos: r.genre_ids || (r.genres || []).map(g => g.id), lingua: r.original_language || '', sinopse: r.overview || '',
+    nota: r.vote_average || 0
+  };
+};
+const deRow = r => ({ midia: r.midia, id: r.tmdb_id, titulo: r.titulo, orig: '', ano: r.ano, poster: r.poster, fundo: null, generos: r.generos || [], lingua: r.lingua || '', sinopse: '', nota: 0 });
+const chave = x => x.midia + '|' + x.id;
+const kRow = r => r.perfil + '|' + r.midia + '|' + r.tmdb_id;
+const tipo = x => {
+  const an = tem(x, 16), ja = x.lingua === 'ja', doc = tem(x, 99);
+  if (x.midia === 'movie') return an && ja ? 'Anime' : an ? 'Animação' : doc ? 'Documentário' : 'Filme';
+  return an && ja ? 'Anime, série' : an ? 'Série animada' : doc ? 'Série documental' : 'Série';
+};
+const nota10 = n => n ? 'TMDB ' + n.toFixed(1).replace('.', ',') : '';
+const meta = x => [x.ano, tipo(x), nota10(x.nota)].filter(Boolean).map(esc).join(' · ');
+
+// Cartaz desenhado, para quando o título não tem cartaz
+let uid = 0;
+const hash = s => { let h = 7; for (const ch of String(s)) h = (h * 31 + ch.charCodeAt(0)) % 100003; return h; };
+const PAL = [['#06121f', '#0e2a47', '#f2c879'], ['#3a1c08', '#b8692e', '#f6d7a7'], ['#0f1712', '#2f4a3a', '#d9e4dd'], ['#1a0a00', '#d1495b', '#ffd166'], ['#0c1a22', '#3d6b7d', '#f4ead5'], ['#2a0505', '#9b111e', '#f2e6d0'], ['#0b2133', '#5c8fb3', '#f1f1f1'], ['#2b0f0f', '#e85d04', '#ffd60a']];
+const desenho = x => {
+  const hh = hash(x.titulo), [a, b, c] = PAL[hh % PAL.length], u = 'p' + (uid++), m = hh % 3;
+  const motivo = m === 0 ? `<circle cx="150" cy="175" r="112" fill="${c}" opacity=".9"/><path d="M0 300 Q150 262 300 300 V450 H0Z" fill="${a}"/>`
+    : m === 1 ? [40, 78, 116, 154, 192, 230].map((r, i) => `<circle cx="150" cy="190" r="${r}" fill="none" stroke="${c}" stroke-width="${10 - i}" opacity="${.55 - i * .07}"/>`).join('')
+    : `<circle cx="210" cy="120" r="46" fill="${c}" opacity=".85"/><path d="M0 250 C80 205 170 290 300 225 V450 H0Z" fill="${c}" opacity=".22"/><path d="M0 330 C100 290 200 360 300 310 V450 H0Z" fill="${a}" opacity=".9"/>`;
+  return `<svg viewBox="0 0 300 450" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><defs><linearGradient id="${u}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${b}"/><stop offset="1" stop-color="${a}"/></linearGradient></defs><rect width="300" height="450" fill="url(#${u})"/>${motivo}</svg>`;
+};
+const capaHTML = (x, size, usarFundo) => {
+  const src = usarFundo ? (img(x.fundo, 'w780') || img(x.poster, 'w500')) : img(x.poster, size);
+  return src ? `<img src="${src}" alt="" decoding="async" draggable="false">` : desenho(x);
+};
+
+// ---------- Estado
+let perfis = [], eu = LS.get('pipoca.eu', null), filtro = LS.get('pipoca.filtro', 'tudo'), aba = 'descobrir', seg = 'quero';
+if (!PRED[filtro]) filtro = 'tudo';
+const marc = new Map();
+const minha = x => marc.get(eu + '|' + x.midia + '|' + x.id);
+const perfil = id => perfis.find(p => p.id === id) || { id, nome: '?', cor: '#888' };
+const nome = id => perfil(id).nome;
+const av = id => { const p = perfil(id); return `<span class="av" style="background:${/^#[0-9a-f]{3,8}$/i.test(p.cor) ? p.cor : '#888'}">${esc((p.nome[0] || '?').toUpperCase())}</span>`; };
+const querem = x => perfis.map(p => p.id).filter(id => marc.get(id + '|' + x.midia + '|' + x.id)?.status === 'quero');
+
+const toast = (txt) => { const t = $('toast'); t.textContent = txt; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 3200); };
+const falhou = () => toast('Não consegui salvar. Confira a internet e tente de novo.');
+
+// ---------- Fila de sugestões
+let fila = [], fontes = [], vez = 0, geracao = 0, buscandoGer = -1, acabou = false, erroBusca = false;
+const vistos = new Set();
+const passa = x => (PRED[filtro] || PRED.tudo)(x);
+const gosto = () => {
+  const g = {};
+  for (const r of marc.values()) {
+    if (r.perfil !== eu) continue;
+    const w = r.status === 'quero' ? 1 : r.status === 'visto' ? (r.nota ? (r.nota - 3) * .8 : .3) : -.6;
+    for (const id of (r.generos || [])) g[id] = (g[id] || 0) + w;
+  }
+  return g;
+};
+function reiniciaFila() {
+  geracao++; fila = []; vistos.clear(); acabou = false; erroBusca = false; vez = 0;
+  fontes = (FONTES[filtro] || FONTES.tudo).map(f => ({ ...f, params: { ...f.params }, page: 1, fim: false }));
+  // parecidos com o que você quer ver ou deu nota alta
+  [...marc.values()].filter(r => r.perfil === eu && (r.status === 'quero' || (r.nota || 0) >= 4))
+    .sort((a, b) => String(b.atualizado).localeCompare(String(a.atualizado))).slice(0, 6)
+    .forEach(r => fontes.splice(1 + (vez++ % fontes.length), 0, { path: `/${r.midia}/${r.tmdb_id}/recommendations`, midia: r.midia, params: {}, page: 1, max: 1, fim: false }));
+  vez = 0;
+  // o que alguém da casa quer ver vem primeiro
+  for (const r of marc.values()) {
+    if (r.perfil === eu || r.status !== 'quero') continue;
+    const x = deRow(r);
+    if (passa(x) && !minha(x) && !vistos.has(chave(x))) { vistos.add(chave(x)); fila.push(x); }
+  }
+  assinatura = '';
+  desenhaDeck();
+  encher();
+}
+async function encher() {
+  if (buscandoGer === geracao || acabou) return;
+  const ger = geracao; buscandoGer = ger; erroBusca = false;
+  let tent = 0;
+  try {
+    while (fila.length < 8 && tent < 10) {
+      tent++;
+      const ativas = fontes.filter(f => !f.fim);
+      if (!ativas.length) { acabou = true; break; }
+      const f = ativas[vez++ % ativas.length];
+      const j = await tmdb(f.path, { ...f.params, page: f.page });
+      if (ger !== geracao) return;
+      f.page++;
+      if (f.page > Math.min(j.total_pages || 1, f.max || 25)) f.fim = true;
+      const g = gosto();
+      const novos = (j.results || []).map(r => norm(r, f.midia))
+        .filter(x => x && (x.poster || DEMO) && x.titulo && passa(x) && !minha(x) && !vistos.has(chave(x)));
+      novos.forEach(x => { x._p = x.generos.reduce((s, id) => s + (g[id] || 0), 0) * .6 + Math.random() * 2.5; });
+      novos.sort((a, b) => b._p - a._p);
+      for (const x of novos) { vistos.add(chave(x)); fila.push(x); }
+      fila.slice(0, 4).forEach(x => { const s = img(x.poster, 'w500'); if (s) new Image().src = s; });
+      desenhaDeck();
+    }
+  } catch (e) {
+    if (ger !== geracao) return;
+    if (e.chave) { TOKEN = null; mostra('telaChave'); $('erroChave').textContent = 'O TMDB não aceitou a chave salva. Cole a chave de novo.'; return; }
+    erroBusca = true;
+  } finally {
+    if (buscandoGer === ger) buscandoGer = -1;
+    if (ger === geracao) desenhaDeck();
+  }
+}
+
+// ---------- Baralho
+let assinatura = '', arrastando = false, pendente = false;
+function desenhaDeck() {
+  if (arrastando) { pendente = true; return; }
+  const q = fila.slice(0, 3), deck = $('deck');
+  const sig = q.map(x => chave(x) + ':' + querem(x).join('')).join(',') + '|' + (q.length ? '' : (buscandoGer === geracao) + ':' + acabou + ':' + erroBusca);
+  if (sig === assinatura && deck.childElementCount) return;
+  assinatura = sig;
+  if (!q.length) {
+    deck.innerHTML = buscandoGer === geracao
+      ? `<div class="vazio"><div class="giro"></div><p>Buscando sugestões…</p></div>`
+      : erroBusca
+        ? `<div class="vazio"><h3>Sem conexão</h3><p>Não consegui buscar sugestões agora.</p><p><button class="chip" id="bDeNovo" style="color:var(--ink)">Tentar de novo</button></p></div>`
+        : `<div class="vazio"><h3>Acabou por aqui</h3><p>Você já passou por tudo o que o TMDB tem nesta categoria. Troque o filtro lá em cima.</p></div>`;
+    const b = $('bDeNovo'); if (b) b.onclick = () => { erroBusca = false; encher(); };
+    return;
+  }
+  deck.innerHTML = q.map((x, i) => {
+    const outros = querem(x).filter(p => p !== eu);
+    const badge = outros.length ? `<p class="badge">${esc(outros.map(nome).join(' e '))} ${outros.length > 1 ? 'querem' : 'quer'} ver</p>` : '';
+    return `<article class="card ${i ? 'b' + i : ''}" data-k="${esc(chave(x))}" style="z-index:${3 - i}" ${i ? 'aria-hidden="true"' : ''}>
+      <div class="art">${capaHTML(x, 'w500')}</div><div class="sombra"></div>
+      <span class="stamp sq">Quero ver</span><span class="stamp sv">Já vi</span><span class="stamp sp">Pular</span>
+      <div class="cap">${badge}<h2>${esc(x.titulo)}</h2><p class="meta">${meta(x)}</p></div>
+      ${i ? '' : '<button class="info" aria-label="Ver detalhes"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg></button>'}
+    </article>`;
+  }).reverse().join('');
+  ligaArrasto(deck.querySelector('.card:not(.b1):not(.b2)'), q[0]);
+}
+const topo = () => $('deck').querySelector('.card:not(.b1):not(.b2)');
+const DIR = { quero: 'r', visto: 'l', pular: 'up', fora: 'down' };
+function voa(dir, fim) {
+  const c = topo(); if (!c) { fim(); return; }
+  c.classList.remove('drag'); c.style.transition = 'transform .3s ease, opacity .3s';
+  const w = innerWidth;
+  c.style.transform = dir === 'up' ? `translate(0,-${innerHeight}px)` : dir === 'down' ? 'translateY(40px) scale(.6)' : `translate(${dir === 'r' ? w : -w}px,40px) rotate(${dir === 'r' ? 24 : -24}deg)`;
+  if (dir === 'down') c.style.opacity = '0';
+  setTimeout(fim, 260);
+}
+function ligaArrasto(c, x) {
+  if (!c) return;
+  let x0 = 0, y0 = 0, dx = 0, dy = 0, ativo = false;
+  const sq = c.querySelector('.sq'), sv = c.querySelector('.sv'), sp = c.querySelector('.sp');
+  c.querySelector('.info').addEventListener('click', e => { e.stopPropagation(); abreFicha(x); });
+  c.addEventListener('pointerdown', e => {
+    if (e.target.closest('.info')) return;
+    ativo = true; arrastando = true; x0 = e.clientX; y0 = e.clientY; dx = dy = 0; c.classList.add('drag');
+    try { c.setPointerCapture(e.pointerId); } catch (_) {}
+  });
+  c.addEventListener('pointermove', e => {
+    if (!ativo) return;
+    dx = e.clientX - x0; dy = e.clientY - y0;
+    c.style.transform = `translate(${dx}px,${dy}px) rotate(${dx / 18}deg)`;
+    sq.style.opacity = Math.max(0, Math.min(1, dx / 100));
+    sv.style.opacity = Math.max(0, Math.min(1, -dx / 100));
+    sp.style.opacity = Math.abs(dx) < 60 ? Math.max(0, Math.min(1, -dy / 120)) : 0;
+  });
+  const solta = () => {
+    if (!ativo) return;
+    ativo = false; arrastando = false; c.classList.remove('drag');
+    if (dx > 110) agir(x, 'quero');
+    else if (dx < -110) agir(x, 'visto');
+    else if (dy < -130 && Math.abs(dx) < 80) agir(x, 'pular');
+    else {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) abreFicha(x);
+      c.style.transform = ''; sq.style.opacity = sv.style.opacity = sp.style.opacity = 0;
+      if (pendente) { pendente = false; desenhaDeck(); }
+    }
+  };
+  c.addEventListener('pointerup', solta);
+  c.addEventListener('pointercancel', () => { dx = dy = 0; solta(); });
+}
+
+// ---------- Ações
+let hist = [];
+function agir(x, acao, anim = true) {
+  if (!x) return;
+  pendente = false;
+  const fazer = () => {
+    const k = chave(x);
+    const antiga = minha(x), prev = antiga ? { ...antiga } : null;
+    fila = fila.filter(y => chave(y) !== k);
+    if (acao === 'pular') fila.push(x);
+    else {
+      hist.push({ perfil: eu, x, prev }); hist = hist.slice(-30);
+      const row = { perfil: eu, midia: x.midia, tmdb_id: x.id, status: acao, nota: acao === 'visto' ? (prev?.nota ?? null) : null, titulo: x.titulo, poster: x.poster, ano: x.ano, generos: x.generos, lingua: x.lingua || null, atualizado: new Date().toISOString() };
+      marc.set(kRow(row), row);
+      B.gravar(row).catch(falhou);
+    }
+    assinatura = '';
+    desenhaDeck();
+    if (fila.length < 5) encher();
+    if (aba !== 'descobrir') desenhaAba();
+    if (acao === 'visto') abreNota(x);
+  };
+  const t = topo();
+  if (anim && aba === 'descobrir' && t && t.dataset.k === chave(x)) voa(DIR[acao], fazer); else fazer();
+}
+const topoItem = () => fila[0];
+$('bQuero').onclick = () => agir(topoItem(), 'quero');
+$('bVisto').onclick = () => agir(topoItem(), 'visto');
+$('bFora').onclick = () => agir(topoItem(), 'fora');
+$('bPular').onclick = () => agir(topoItem(), 'pular');
+$('bDesfazer').onclick = () => {
+  const i = hist.map(h => h.perfil).lastIndexOf(eu);
+  if (i < 0) { toast('Nada para desfazer.'); return; }
+  const h = hist.splice(i, 1)[0], k = eu + '|' + h.x.midia + '|' + h.x.id;
+  if (h.prev) { marc.set(k, h.prev); B.gravar(h.prev).catch(falhou); }
+  else { marc.delete(k); B.apagar(eu, h.x.midia, h.x.id).catch(falhou); }
+  fila = fila.filter(y => chave(y) !== chave(h.x)); fila.unshift(h.x); vistos.add(chave(h.x));
+  assinatura = '';
+  if (aba !== 'descobrir') vaiPara('descobrir'); else desenhaDeck();
+};
+addEventListener('keydown', e => {
+  if (!$('fundo').hidden) { if (e.key === 'Escape') fecha(); return; }
+  if ($('telaApp').hidden || aba !== 'descobrir' || e.target.closest('input')) return;
+  const a = { ArrowRight: 'quero', ArrowLeft: 'visto', ArrowUp: 'pular', Delete: 'fora', Backspace: 'fora' }[e.key];
+  if (a) { e.preventDefault(); agir(topoItem(), a); }
+});
+
+// ---------- Folhas: ficha, nota, perfis
+let voltaFoco = null;
+function abre(html) { voltaFoco = document.activeElement; $('sheet').innerHTML = html; $('fundo').hidden = false; $('sheet').scrollTop = 0; setTimeout(() => $('sheet').querySelector('button')?.focus(), 30); }
+function fecha() { $('fundo').hidden = true; $('sheet').innerHTML = ''; voltaFoco?.focus?.(); }
+$('fundo').addEventListener('click', e => { if (e.target === $('fundo')) fecha(); });
+
+const duracao = d => {
+  if (d.runtime) { const h = Math.floor(d.runtime / 60), m = d.runtime % 60; return h ? `${h}h${String(m).padStart(2, '0')}` : `${m} min`; }
+  if (d.number_of_seasons) return d.number_of_seasons + (d.number_of_seasons > 1 ? ' temporadas' : ' temporada');
+  return '';
+};
+const linhaCasa = x => {
+  const quem = perfis.map(p => [p.id, marc.get(p.id + '|' + x.midia + '|' + x.id)]).filter(([, v]) => v);
+  if (!quem.length) return 'Ninguém da casa marcou este título ainda.';
+  const notas = quem.map(([, v]) => v.nota).filter(Boolean);
+  const media = notas.length ? ' · média da casa ' + (notas.reduce((a, b) => a + b, 0) / notas.length).toFixed(1).replace('.', ',') : '';
+  return esc(quem.map(([p, v]) => nome(p) + ' ' + (v.status === 'quero' ? 'quer ver' : v.status === 'visto' ? (v.nota ? 'deu ' + v.nota : 'já viu') : 'não tem interesse')).join(' · ') + media);
+};
+function abreFicha(x) {
+  const meu = minha(x);
+  const yt = 'https://www.youtube.com/results?search_query=' + encodeURIComponent((x.orig || x.titulo) + ' ' + (x.ano || '') + ' trailer');
+  abre(`<div class="capa" id="fCapa">${capaHTML(x, 'w500', true)}<div class="sombra"></div><button class="fechar" id="fx" aria-label="Fechar"><svg width="20" height="20" viewBox="0 0 24 24" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    <div class="cap"><h2>${esc(x.titulo)}</h2><p class="meta" id="fMeta">${meta(x)}</p></div></div>
+    <div class="corpo">
+      <p class="orig" id="fOrig">${x.orig && x.orig !== x.titulo ? 'Título original: ' + esc(x.orig) : ''}</p>
+      <div class="tags" id="fTags">${x.generos.map(g => GEN[g] ? `<span>${esc(GEN[g])}</span>` : '').join('')}</div>
+      <p class="sin" id="fSin">${esc(x.sinopse) || '<span style="color:var(--mut)">Carregando…</span>'}</p>
+      <div id="fMais"></div>
+      <a class="trailer" id="fTrailer" href="${yt}" target="_blank" rel="noopener"><svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg>Ver trailer no YouTube</a>
+      <div class="acoes"><button class="v" data-a="visto" aria-pressed="${meu?.status === 'visto'}">Já vi</button><button class="q" data-a="quero" aria-pressed="${meu?.status === 'quero'}">Quero ver</button><button class="f" data-a="fora" aria-pressed="${meu?.status === 'fora'}">Sem interesse</button></div>
+      ${meu?.status === 'visto' ? `<p style="margin:10px 0 0;text-align:center"><button class="chip" id="mudaNota" style="color:var(--star)">${meu.nota ? 'Sua nota: ' + meu.nota + ' de 5. Mudar' : 'Dar uma nota'}</button></p>` : ''}
+      <p class="nacasa">${linhaCasa(x)}</p>
+    </div>`);
+  $('fx').onclick = fecha;
+  const mn = $('mudaNota'); if (mn) mn.onclick = () => abreNota(x);
+  $('sheet').querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
+    const a = b.dataset.a, naFrente = fila[0] && chave(fila[0]) === chave(x) && aba === 'descobrir';
+    fecha();
+    if (naFrente) agir(x, a); else { agir(x, a, false); }
+  });
+  carregaDetalhes(x);
+}
+async function carregaDetalhes(x) {
+  const k = chave(x);
+  try {
+    const d = await tmdb(`/${x.midia}/${x.id}`, { append_to_response: 'credits,videos', include_video_language: 'pt,en,null' });
+    if ($('fundo').hidden || !$('fSin')) return;
+    const n = norm(d, x.midia);
+    if (!x.fundo && n.fundo) { x.fundo = n.fundo; $('fCapa').firstElementChild.outerHTML = capaHTML(x, 'w500', true); }
+    if (!x.orig) x.orig = n.orig;
+    if (!x.nota) x.nota = n.nota;
+    $('fMeta').innerHTML = [x.ano, duracao(d), tipo(x), nota10(x.nota)].filter(Boolean).map(esc).join(' · ');
+    $('fOrig').textContent = x.orig && x.orig !== x.titulo ? 'Título original: ' + x.orig : '';
+    $('fTags').innerHTML = (d.genres || []).map(g => `<span>${esc(g.name)}</span>`).join('');
+    let sin = d.overview;
+    if (!sin) { try { sin = (await tmdb(`/${x.midia}/${x.id}`, { language: 'en-US' })).overview; } catch (_) {} }
+    if (!$('fSin')) return;
+    $('fSin').textContent = sin || 'Sem sinopse no TMDB.';
+    x.sinopse = sin || '';
+    const dir = x.midia === 'movie' ? (d.credits?.crew || []).filter(c => c.job === 'Director').map(c => c.name) : (d.created_by || []).map(c => c.name);
+    const elenco = (d.credits?.cast || []).slice(0, 12);
+    $('fMais').innerHTML = (dir.length ? `<h4>${x.midia === 'movie' ? 'Direção' : 'Criação'}</h4><p style="margin:0">${esc(dir.join(', '))}</p>` : '')
+      + (elenco.length ? `<h4>${tem(x, 16) ? 'Vozes' : 'Elenco'}</h4><div class="elenco">${elenco.map(c => {
+        const f = img(c.profile_path, 'w185');
+        const ini = esc(String(c.name || '').split(' ').map(s => s[0]).slice(0, 2).join(''));
+        return `<a href="https://www.themoviedb.org/person/${+c.id}?language=pt-BR" target="_blank" rel="noopener"><span class="ft">${f ? `<img src="${f}" alt="" loading="lazy">` : ini}</span>${esc(c.name)}<small>${esc(c.character || '')}</small></a>`;
+      }).join('')}</div>` : '');
+    const vids = (d.videos?.results || []).filter(v => v.site === 'YouTube' && /^[\w-]{6,20}$/.test(v.key) && (v.type === 'Trailer' || v.type === 'Teaser'));
+    vids.sort((a, b) => (a.iso_639_1 === 'pt' ? 0 : 1) - (b.iso_639_1 === 'pt' ? 0 : 1) || (a.type === 'Trailer' ? 0 : 1) - (b.type === 'Trailer' ? 0 : 1));
+    if (vids[0] && $('fTrailer')) $('fTrailer').href = 'https://www.youtube.com/watch?v=' + vids[0].key;
+  } catch (e) {
+    if (chave(x) === k && $('fSin') && !x.sinopse) $('fSin').textContent = 'Não consegui carregar os detalhes agora.';
+  }
+}
+function abreNota(x) {
+  const atual = minha(x)?.nota || 0;
+  abre(`<div class="box"><h3>${esc(x.titulo)}</h3><p>Que nota você dá, ${esc(nome(eu))}?</p>
+    <div class="estrelas" id="estr">${[1, 2, 3, 4, 5].map(n => `<button data-n="${n}" class="${n <= atual ? 'on' : ''}" aria-label="${n} de 5"><svg width="40" height="40" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.9 6 6.6.8-4.9 4.6 1.3 6.6L12 17.2l-5.9 3.3 1.3-6.6L2.5 9.3l6.6-.8z"/></svg></button>`).join('')}</div>
+    <div class="lin"><button id="semNota">Sem nota</button></div></div>`);
+  $('estr').querySelectorAll('button').forEach(b => b.onclick = () => {
+    const n = +b.dataset.n, row = minha(x);
+    if (row) { row.nota = n; row.atualizado = new Date().toISOString(); B.gravar({ ...row }).catch(falhou); }
+    $('estr').querySelectorAll('button').forEach(o => o.classList.toggle('on', +o.dataset.n <= n));
+    setTimeout(() => { fecha(); desenhaAba(); }, 220);
+  });
+  $('semNota').onclick = () => { fecha(); desenhaAba(); };
+}
+function abrePerfis() {
+  abre(`<div class="box" style="text-align:left"><h3>Quem está escolhendo?</h3><p>Cada pessoa tem a própria lista e as próprias notas. Toque no nome para mudar.</p>
+    ${perfis.map(p => `<div class="perf">${av(p.id)}<input id="nome-${esc(p.id)}" data-id="${esc(p.id)}" value="${esc(p.nome)}" maxlength="20" aria-label="Nome do perfil"><button data-p="${esc(p.id)}" aria-pressed="${eu === p.id}">${eu === p.id ? 'Sou eu' : 'Escolher'}</button></div>`).join('')}
+    <div class="lin" style="margin-top:16px"><button id="bImdb">Importar do IMDb</button>${DEMO ? '' : '<button id="bSair">Sair da conta da casa</button>'}<button class="forte" id="okPerf">Pronto</button></div></div>`);
+  $('bImdb').onclick = abreImdb;
+  $('sheet').querySelectorAll('.perf input').forEach(i => i.addEventListener('change', () => {
+    const p = perfis.find(y => y.id === i.dataset.id), v = i.value.trim().slice(0, 20);
+    if (!p || !v || v === p.nome) return;
+    p.nome = v; desenhaQuem(); B.renomear(p.id, v).catch(falhou);
+  }));
+  $('sheet').querySelectorAll('[data-p]').forEach(b => b.onclick = () => { trocaPerfil(b.dataset.p); fecha(); });
+  $('okPerf').onclick = () => { fecha(); desenhaAba(); };
+  const s = $('bSair'); if (s) s.onclick = async () => { fecha(); await B.sair(); location.reload(); };
+}
+$('quem').onclick = abrePerfis;
+function trocaPerfil(id) { eu = id; LS.set('pipoca.eu', id); hist = []; desenhaQuem(); reiniciaFila(); desenhaAba(); }
+function desenhaQuem() { const p = perfil(eu); $('quemAv').textContent = (p.nome[0] || '?').toUpperCase(); $('quemAv').style.background = p.cor; $('quemNome').textContent = p.nome; }
+
+// ---------- Filtros e abas
+function desenhaFiltros() { $('filtros').innerHTML = FILTROS.map(([k, t]) => `<button class="chip" data-f="${k}" aria-pressed="${filtro === k}">${t}</button>`).join(''); }
+$('filtros').addEventListener('click', e => {
+  const b = e.target.closest('[data-f]'); if (!b || b.dataset.f === filtro) return;
+  filtro = b.dataset.f; LS.set('pipoca.filtro', filtro); desenhaFiltros(); reiniciaFila();
+});
+const ABAS = ['descobrir', 'lista', 'casa'];
+function vaiPara(t) {
+  aba = t;
+  ABAS.forEach(a => { $('v-' + a).hidden = a !== t; $('t-' + a).setAttribute('aria-pressed', a === t); });
+  $('filtros').hidden = t !== 'descobrir';
+  desenhaAba();
+}
+ABAS.forEach(a => $('t-' + a).onclick = () => vaiPara(a));
+function desenhaAba() { if (aba === 'descobrir') { assinatura = ''; desenhaDeck(); } else if (aba === 'lista') desenhaLista(); else desenhaCasa(); }
+
+// ---------- Minha lista
+const SEGS = [['quero', 'Quero ver'], ['visto', 'Já vi'], ['fora', 'Sem interesse']];
+const linhaItem = (r, extra) => { const x = deRow(r); return `<button class="row" data-k="${esc(kRow(r))}"><span class="th">${capaHTML(x, 'w154')}</span><span style="flex:1"><h3>${esc(x.titulo)}</h3><p>${[x.ano, tipo(x)].filter(Boolean).map(esc).join(' · ')}</p>${extra || ''}</span></button>`; };
+const estrelas = n => '★'.repeat(n) + '<span style="opacity:.25">' + '★'.repeat(5 - n) + '</span>';
+function desenhaLista() {
+  const meus = [...marc.values()].filter(r => r.perfil === eu);
+  $('seg').innerHTML = SEGS.map(([k, t]) => `<button data-s="${k}" aria-pressed="${seg === k}">${t} (${meus.filter(r => r.status === k).length})</button>`).join('');
+  const it = meus.filter(r => r.status === seg).sort((a, b) => String(b.atualizado).localeCompare(String(a.atualizado)));
+  $('lista').innerHTML = it.length ? it.map(r => linhaItem(r, seg === 'visto' ? `<p class="stars">${r.nota ? estrelas(r.nota) : '<span style="color:var(--mut);letter-spacing:0">Sem nota ainda</span>'}</p>` : '')).join('')
+    : `<p class="nada">${seg === 'quero' ? 'Arraste um cartaz para a direita para guardar aqui.' : seg === 'visto' ? 'Arraste para a esquerda o que você já viu e dê sua nota.' : 'O que for para a lixeira aparece aqui, caso mude de ideia.'}</p>`;
+}
+$('seg').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b) return; seg = b.dataset.s; desenhaLista(); });
+const abrePorLinha = e => { const b = e.target.closest('[data-k]'); if (!b) return; const r = marc.get(b.dataset.k); if (r) abreFicha(deRow(r)); };
+$('lista').addEventListener('click', abrePorLinha);
+
+// ---------- Casa
+function desenhaCasa() {
+  const rows = [...marc.values()];
+  $('gente').innerHTML = perfis.map(p => {
+    const n = s => rows.filter(r => r.perfil === p.id && r.status === s).length;
+    return `<div class="pessoa">${av(p.id)}<b>${esc(p.nome)}</b><span>${n('quero')} quer ver · ${n('visto')} viu</span></div>`;
+  }).join('');
+  const grupos = new Map();
+  for (const r of rows) { const k = r.midia + '|' + r.tmdb_id; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(r); }
+  const jt = [...grupos.values()].map(g => [g, g.filter(r => r.status === 'quero')]).filter(([, q]) => q.length >= 2).sort((a, b) => b[1].length - a[1].length);
+  $('juntos').innerHTML = jt.length ? jt.map(([, q]) => linhaItem(q[0], `<span class="avs">${q.map(r => av(r.perfil)).join('')}</span>`)).join('')
+    : '<p class="nada">Quando duas pessoas quiserem o mesmo título, ele aparece aqui.</p>';
+  const rk = [...grupos.values()].map(g => { const ns = g.filter(r => r.nota); return [ns, ns.length ? ns.reduce((s, r) => s + r.nota, 0) / ns.length : 0]; })
+    .filter(([ns]) => ns.length).sort((a, b) => b[1] - a[1] || b[0].length - a[0].length).slice(0, 50);
+  $('ranking').innerHTML = rk.length ? rk.map(([ns, m]) => {
+    const r = ns[0], x = deRow(r);
+    return `<button class="row" data-k="${esc(kRow(r))}"><span class="th">${capaHTML(x, 'w154')}</span><span style="flex:1"><h3>${esc(x.titulo)}</h3><p>${esc(ns.map(y => nome(y.perfil) + ' ' + y.nota).join(' · '))}</p><span class="bar"><i style="width:${m / 5 * 100}%"></i></span></span><span class="nota">${m.toFixed(1).replace('.', ',')}</span></button>`;
+  }).join('') : '<p class="nada">As notas que vocês derem aparecem aqui, do melhor para o pior.</p>';
+}
+$('v-casa').addEventListener('click', abrePorLinha);
+
+
+// ---------- Importar do IMDb (arquivo CSV exportado das notas ou da watchlist)
+function lerCSV(txt) {
+  const linhas = []; let campo = '', linha = [], aspas = false;
+  for (let i = 0; i < txt.length; i++) {
+    const c = txt[i];
+    if (aspas) { if (c === '"') { if (txt[i + 1] === '"') { campo += '"'; i++; } else aspas = false; } else campo += c; }
+    else if (c === '"') aspas = true;
+    else if (c === ',') { linha.push(campo); campo = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && txt[i + 1] === '\n') i++; linha.push(campo); campo = ''; if (linha.some(v => v !== '')) linhas.push(linha); linha = []; }
+    else campo += c;
+  }
+  linha.push(campo); if (linha.some(v => v !== '')) linhas.push(linha);
+  return linhas;
+}
+function abreImdb() {
+  abre(`<div class="box" style="text-align:left"><h3>Importar do IMDb</h3>
+    <p>No IMDb, abra "Suas avaliações" ou a "Watchlist", toque nos três pontinhos e escolha Exportar. Quando o arquivo ficar pronto, baixe e escolha ele aqui.</p>
+    <p>As notas entram em "Já vi" (10 vira 5 estrelas) e a watchlist entra em "Quero ver", no perfil de ${esc(nome(eu))}. O que você já marcou aqui não muda.</p>
+    <label class="forte" style="display:grid;place-items:center;cursor:pointer">Escolher arquivo CSV<input id="arqImdb" type="file" accept=".csv,text/csv" hidden></label>
+    <p class="erro" id="imdbMsg" role="status" style="color:var(--mut);margin-top:12px"></p>
+    <div class="lin"><button id="imdbFechar">Fechar</button></div></div>`);
+  $('imdbFechar').onclick = () => { fecha(); desenhaAba(); };
+  $('arqImdb').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    const msg = $('imdbMsg');
+    try {
+      const linhas = lerCSV(await f.text());
+      const cab = (linhas.shift() || []).map(h => h.trim().toLowerCase());
+      const col = n => cab.indexOf(n);
+      const cConst = col('const'), cNota = col('your rating'), cPos = col('position'), cTipo = col('title type');
+      if (cConst < 0) { msg.textContent = 'Esse arquivo não parece ser uma exportação do IMDb.'; return; }
+      const watchlist = cPos >= 0;
+      const itens = linhas.map(l => ({ tt: (l[cConst] || '').trim(), nota: cNota >= 0 ? +l[cNota] : 0, tipo: cTipo >= 0 ? (l[cTipo] || '').toLowerCase() : '' }))
+        .filter(i => /^tt\d+$/.test(i.tt) && !/episode/.test(i.tipo) && (watchlist || i.nota > 0));
+      if (!itens.length) { msg.textContent = 'Não achei títulos nesse arquivo.'; return; }
+      const novos = []; let feitos = 0, achados = 0;
+      const vez1 = async i => {
+        try {
+          const j = await tmdb('/find/' + i.tt, { external_source: 'imdb_id' });
+          const r = (j.movie_results || [])[0] ? norm(j.movie_results[0], 'movie') : (j.tv_results || [])[0] ? norm(j.tv_results[0], 'tv') : null;
+          if (r && !minha(r)) {
+            achados++;
+            const v = !watchlist || i.nota > 0;
+            novos.push({ perfil: eu, midia: r.midia, tmdb_id: r.id, status: v ? 'visto' : 'quero', nota: v ? Math.max(1, Math.min(5, Math.round(i.nota / 2))) : null, titulo: r.titulo, poster: r.poster, ano: r.ano, generos: r.generos, lingua: r.lingua || null, atualizado: new Date().toISOString() });
+          }
+        } catch (err) { if (err.chave) throw err; }
+        feitos++; msg.textContent = `Procurando no TMDB: ${feitos} de ${itens.length}…`;
+      };
+      const fila1 = itens.slice();
+      await Promise.all([0, 1, 2, 3].map(async () => { while (fila1.length) await vez1(fila1.shift()); }));
+      msg.textContent = 'Salvando…';
+      if (novos.length) { await B.gravarVarios(novos); novos.forEach(r => marc.set(kRow(r), r)); }
+      msg.textContent = `Pronto: ${novos.length} títulos novos em ${watchlist ? '"Quero ver"' : '"Já vi"'}.` + (itens.length - achados > 0 ? ` ${itens.length - achados} já estavam marcados ou não foram achados.` : '');
+      reiniciaFila();
+    } catch (err) { msg.textContent = err.chave ? 'O TMDB não aceitou a chave.' : 'Não consegui importar agora. Confira a internet e tente de novo.'; }
+  };
+}
+
+// ---------- Telas e início
+const TELAS = ['telaCarregando', 'telaErro', 'telaEntrar', 'telaChave', 'telaQuem', 'telaApp'];
+function mostra(t) { TELAS.forEach(n => { $(n).hidden = n !== t; }); }
+
+$('fEntrar').addEventListener('submit', async e => {
+  e.preventDefault();
+  $('erroEntrar').textContent = '';
+  try { await B.entrar($('email').value.trim(), $('senha').value); $('senha').value = ''; iniciar(); }
+  catch (err) { $('erroEntrar').textContent = /invalid/i.test(err.message || '') ? 'E-mail ou senha não conferem.' : 'Não consegui entrar. Confira a internet.'; }
+});
+$('fChave').addEventListener('submit', async e => {
+  e.preventDefault();
+  const v = $('chave').value.trim();
+  $('erroChave').textContent = '';
+  TOKEN = v;
+  try { await tmdb('/configuration'); await B.gravarConfig('tmdb_token', v); $('chave').value = ''; iniciar(); }
+  catch (err) { TOKEN = null; $('erroChave').textContent = err.chave ? 'O TMDB não aceitou essa chave. Copie o "Token de leitura da API".' : 'Não consegui testar a chave. Confira a internet.'; }
+});
+$('bTentar').onclick = () => iniciar();
+
+let ouvindo = false;
+async function iniciar() {
+  mostra('telaCarregando');
+  try {
+    if (!(await B.sessao())) { mostra('telaEntrar'); return; }
+    if (!DEMO) { TOKEN = await B.lerConfig('tmdb_token'); if (!TOKEN) { mostra('telaChave'); return; } }
+    perfis = await B.perfis();
+    marc.clear();
+    (await B.marcacoes()).forEach(r => marc.set(kRow(r), r));
+    if (!ouvindo) {
+      ouvindo = true;
+      B.ouvir(p => {
+        if (p.eventType === 'DELETE') { if (p.old && p.old.perfil) marc.delete(kRow(p.old)); }
+        else if (p.new && p.new.perfil) marc.set(kRow(p.new), p.new);
+        if (aba !== 'descobrir') desenhaAba(); else desenhaDeck();
+      });
+    }
+    if (!eu || !perfis.some(p => p.id === eu)) {
+      $('escolhaQuem').innerHTML = perfis.map(p => `<button data-p="${esc(p.id)}">${av(p.id)}${esc(p.nome)}</button>`).join('');
+      $('escolhaQuem').querySelectorAll('[data-p]').forEach(b => b.onclick = () => { eu = b.dataset.p; LS.set('pipoca.eu', eu); abreApp(); });
+      mostra('telaQuem');
+      return;
+    }
+    abreApp();
+  } catch (e) {
+    $('erroTexto').textContent = 'Não consegui falar com o banco da casa. Confira a internet e tente de novo.';
+    mostra('telaErro');
+  }
+}
+function abreApp() {
+  mostra('telaApp');
+  $('avisoDemo').hidden = !DEMO;
+  desenhaQuem(); desenhaFiltros(); vaiPara('descobrir'); reiniciaFila();
+}
+
+// ---------- Demonstração (sem chaves): alguns títulos de exemplo, sem cartazes
+const DEMO_ITENS = [
+  { media_type: 'movie', id: 157336, title: 'Interestelar', original_title: 'Interstellar', release_date: '2014-11-06', genre_ids: [12, 18, 878], original_language: 'en', vote_average: 8.4, overview: 'Com a Terra morrendo, um ex-piloto deixa os filhos para trás e atravessa um buraco de minhoca atrás de um novo lar para a humanidade.' },
+  { media_type: 'movie', id: 693134, title: 'Duna: Parte Dois', original_title: 'Dune: Part Two', release_date: '2024-02-27', genre_ids: [878, 12], original_language: 'en', vote_average: 8.1, overview: 'Paul Atreides se une aos Fremen no deserto de Arrakis e precisa escolher entre o amor e o destino.' },
+  { media_type: 'movie', id: 598, title: 'Cidade de Deus', original_title: 'Cidade de Deus', release_date: '2002-08-30', genre_ids: [18, 80], original_language: 'pt', vote_average: 8.4, overview: 'Numa favela carioca, dos anos 60 aos 80, um garoto que sonha em ser fotógrafo vê os amigos entrarem no crime.' },
+  { media_type: 'movie', id: 1000837, title: 'Ainda Estou Aqui', original_title: 'Ainda Estou Aqui', release_date: '2024-11-07', genre_ids: [18, 36], original_language: 'pt', vote_average: 8.0, overview: 'No Rio de 1971, Eunice Paiva luta para descobrir o que aconteceu com o marido, levado pela ditadura.' },
+  { media_type: 'movie', id: 569094, title: 'Homem-Aranha: Através do Aranhaverso', original_title: 'Spider-Man: Across the Spider-Verse', release_date: '2023-05-31', genre_ids: [16, 28, 12], original_language: 'en', vote_average: 8.3, overview: 'Miles Morales atravessa o multiverso e precisa decidir o que é ser herói.' },
+  { media_type: 'movie', id: 823219, title: 'Flow', original_title: 'Flow', release_date: '2024-08-29', genre_ids: [16, 12], original_language: 'lv', vote_average: 8.2, overview: 'Depois de uma grande enchente, um gato divide um barco com outros animais para sobreviver.' },
+  { media_type: 'movie', id: 129, title: 'A Viagem de Chihiro', original_title: 'Sen to Chihiro no Kamikakushi', release_date: '2001-07-20', genre_ids: [16, 10751, 14], original_language: 'ja', vote_average: 8.5, overview: 'Presa num mundo de espíritos, uma menina trabalha numa casa de banhos para salvar os pais.' },
+  { media_type: 'tv', id: 1429, name: 'Ataque dos Titãs', original_name: 'Shingeki no Kyojin', first_air_date: '2013-04-07', genre_ids: [16, 10765, 10759], original_language: 'ja', vote_average: 8.7, overview: 'A humanidade vive cercada por muralhas gigantes para se proteger de titãs que devoram pessoas.' },
+  { media_type: 'tv', id: 94605, name: 'Arcane', original_name: 'Arcane', first_air_date: '2021-11-06', genre_ids: [16, 10765, 10759], original_language: 'en', vote_average: 8.7, overview: 'Duas irmãs ficam em lados opostos de uma guerra entre Piltover e Zaun.' },
+  { media_type: 'tv', id: 1396, name: 'Breaking Bad', original_name: 'Breaking Bad', first_air_date: '2008-01-20', genre_ids: [18, 80], original_language: 'en', vote_average: 8.9, overview: 'Um professor de química com câncer começa a fabricar metanfetamina para garantir o futuro da família.' },
+  { media_type: 'tv', id: 95396, name: 'Ruptura', original_name: 'Severance', first_air_date: '2022-02-17', genre_ids: [18, 9648, 10765], original_language: 'en', vote_average: 8.4, overview: 'Funcionários passam por um procedimento que separa as memórias do trabalho das da vida pessoal.' },
+  { media_type: 'tv', id: 70523, name: 'Dark', original_name: 'Dark', first_air_date: '2017-12-01', genre_ids: [80, 18, 9648, 10765], original_language: 'de', vote_average: 8.4, overview: 'O sumiço de duas crianças revela uma ligação entre quatro famílias através de várias épocas.' },
+  { media_type: 'movie', id: 653349, title: 'Professor Polvo', original_title: 'My Octopus Teacher', release_date: '2020-09-07', genre_ids: [99], original_language: 'en', vote_average: 7.8, overview: 'Um cineasta mergulha todos os dias numa floresta de algas e cria um laço com um polvo.' },
+  { media_type: 'movie', id: 515042, title: 'Free Solo', original_title: 'Free Solo', release_date: '2018-09-28', genre_ids: [99], original_language: 'en', vote_average: 7.9, overview: 'Alex Honnold se prepara para escalar El Capitan sem corda nenhuma.' },
+  { media_type: 'tv', id: 83880, name: 'Nosso Planeta', original_name: 'Our Planet', first_air_date: '2019-04-05', genre_ids: [99], original_language: 'en', vote_average: 8.4, overview: 'Série documental sobre os ecossistemas da Terra e a vida selvagem.' },
+  { media_type: 'movie', id: 496243, title: 'Parasita', original_title: '기생충', release_date: '2019-05-30', genre_ids: [35, 53, 18], original_language: 'ko', vote_average: 8.5, overview: 'Uma família pobre vai se infiltrando nos empregos da casa de uma família rica.' }
+];
+async function tmdbDemo(path, params) {
+  await new Promise(r => setTimeout(r, 120));
+  const det = path.match(/^\/(movie|tv)\/(\d+)$/);
+  if (det) {
+    const r = DEMO_ITENS.find(i => i.media_type === det[1] && i.id === +det[2]) || DEMO_ITENS[0];
+    return { ...r, genres: r.genre_ids.map(id => ({ id, name: GEN[id] || '' })), runtime: det[1] === 'movie' ? 128 : 0, number_of_seasons: det[1] === 'tv' ? 3 : 0, created_by: det[1] === 'tv' ? [{ name: 'Criação de exemplo' }] : [], credits: { cast: [{ id: 1, name: 'Atriz de Exemplo', character: 'Personagem' }, { id: 2, name: 'Ator de Exemplo', character: 'Outro papel' }], crew: [{ job: 'Director', name: 'Direção de exemplo' }] }, videos: { results: [] } };
+  }
+  if (path === '/configuration') return {};
+  if (path.startsWith('/find/')) { const r = DEMO_ITENS[hash(path) % DEMO_ITENS.length]; return r.media_type === 'movie' ? { movie_results: [r], tv_results: [] } : { movie_results: [], tv_results: [r] }; }
+  if (+params.page > 1) return { results: [], total_pages: 1 };
+  let it = DEMO_ITENS.slice();
+  if (path.includes('/recommendations')) return { results: it.sort(() => Math.random() - .5).slice(0, 5), total_pages: 1 };
+  const m = path.includes('/movie') ? 'movie' : path.includes('/tv') ? 'tv' : null;
+  if (m) it = it.filter(i => i.media_type === m);
+  if (params.with_genres) it = it.filter(i => String(params.with_genres).split(',').every(g => i.genre_ids.includes(+g)));
+  if (params.without_genres) it = it.filter(i => !String(params.without_genres).split(',').some(g => i.genre_ids.includes(+g)));
+  if (params.with_original_language) it = it.filter(i => i.original_language === params.with_original_language);
+  return { results: it, total_pages: 1 };
+}
+
+iniciar();
+})();
