@@ -50,6 +50,7 @@ function bancoSupabase() {
     async sair() { await sb.auth.signOut(); },
     async perfis() { return ok(await sb.from('perfis').select('*').order('ordem')); },
     async renomear(id, nome) { ok(await sb.from('perfis').update({ nome }).eq('id', id)); },
+    async salvarFoto(id, foto) { ok(await sb.from('perfis').update({ foto }).eq('id', id)); },
     async marcacoes() {
       const todas = [];
       for (let i = 0; ; i += 1000) {
@@ -76,6 +77,7 @@ function bancoDemo() {
     async sessao() { return true; }, async entrar() {}, async sair() {},
     async perfis() { return db.perfis.map(p => ({ ...p })); },
     async renomear(id, nome) { const p = db.perfis.find(x => x.id === id); if (p) p.nome = nome; salva(); },
+    async salvarFoto(id, foto) { const p = db.perfis.find(x => x.id === id); if (p) p.foto = foto; salva(); },
     async marcacoes() { return db.marc.map(r => ({ ...r })); },
     async gravar(row) { db.marc = db.marc.filter(r => !igual(r, row.perfil, row.midia, row.tmdb_id)); db.marc.push({ ...row }); salva(); },
     async gravarVarios(rows) { for (const row of rows) { db.marc = db.marc.filter(r => !igual(r, row.perfil, row.midia, row.tmdb_id)); db.marc.push({ ...row }); } salva(); },
@@ -142,7 +144,21 @@ const marc = new Map();
 const minha = x => marc.get(eu + '|' + x.midia + '|' + x.id);
 const perfil = id => perfis.find(p => p.id === id) || { id, nome: '?', cor: '#888' };
 const nome = id => perfil(id).nome;
-const av = id => { const p = perfil(id); return `<span class="av" style="background:${/^#[0-9a-f]{3,8}$/i.test(p.cor) ? p.cor : '#888'}">${esc((p.nome[0] || '?').toUpperCase())}</span>`; };
+const fotoOk = f => typeof f === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(f);
+const avDentro = p => fotoOk(p.foto) ? `<img src="${p.foto}" alt="">` : esc((p.nome[0] || '?').toUpperCase());
+const av = id => { const p = perfil(id); return `<span class="av" style="background:${/^#[0-9a-f]{3,8}$/i.test(p.cor) ? p.cor : '#888'}">${avDentro(p)}</span>`; };
+// Foto do perfil: recorta em quadrado e diminui para 256 px antes de guardar
+async function prepararFoto(arquivo) {
+  let fonte;
+  try { fonte = await createImageBitmap(arquivo); }
+  catch (e) {
+    fonte = await new Promise((ok, erro) => { const i = new Image(); i.onload = () => ok(i); i.onerror = erro; i.src = URL.createObjectURL(arquivo); });
+  }
+  const w = fonte.width, h = fonte.height, lado = Math.min(w, h), N = 256;
+  const c = document.createElement('canvas'); c.width = c.height = N;
+  c.getContext('2d').drawImage(fonte, (w - lado) / 2, (h - lado) / 2, lado, lado, 0, 0, N, N);
+  return c.toDataURL('image/jpeg', .82);
+}
 
 const toast = (txt) => { const t = $('toast'); t.textContent = txt; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 3200); };
 const falhou = () => toast('Não consegui salvar. Confira a internet e tente de novo.');
@@ -481,12 +497,20 @@ function abreNota(x) {
   $('semNota').onclick = () => { fecha(); desenhaAba(); };
 }
 function abrePerfis() {
-  abre(`<div class="box" style="text-align:left"><h3>Quem está escolhendo?</h3><p>Cada pessoa tem a própria lista e as próprias notas. Toque no nome para mudar.</p>
-    ${perfis.map(p => `<div class="perf">${av(p.id)}<input id="nome-${esc(p.id)}" data-id="${esc(p.id)}" value="${esc(p.nome)}" maxlength="20" aria-label="Nome do perfil"><button data-p="${esc(p.id)}" aria-pressed="${eu === p.id}">${eu === p.id ? 'Sou eu' : 'Escolher'}</button></div>`).join('')}
+  abre(`<div class="box" style="text-align:left"><h3>Quem está escolhendo?</h3><p>Cada pessoa tem a própria lista e as próprias notas. Toque no nome para mudar, ou na bolinha para pôr uma foto.</p>
+    ${perfis.map(p => `<div class="perf"><label class="poefoto" aria-label="Trocar a foto de ${esc(p.nome)}">${av(p.id)}<input type="file" accept="image/*" data-foto="${esc(p.id)}" hidden></label><input id="nome-${esc(p.id)}" data-id="${esc(p.id)}" value="${esc(p.nome)}" maxlength="20" aria-label="Nome do perfil"><button data-p="${esc(p.id)}" aria-pressed="${eu === p.id}">${eu === p.id ? 'Sou eu' : 'Escolher'}</button></div>`).join('')}
     <h3 style="font-size:24px;margin-top:20px">Assistindo junto agora?</h3><p>Marque quem está no sofá: some o que alguém já viu e as sugestões misturam o gosto de vocês.</p>
     <div class="lin" style="justify-content:flex-start">${perfis.filter(p => p.id !== eu).map(p => `<button class="chip" data-j="${esc(p.id)}" aria-pressed="${junto.includes(p.id)}">${esc(p.nome)}</button>`).join('')}</div>
     <div class="lin" style="margin-top:16px"><button id="bImdb">Importar do IMDb</button>${DEMO ? '' : '<button id="bSair">Sair da conta da casa</button>'}<button class="forte" id="okPerf">Pronto</button></div></div>`);
   $('bImdb').onclick = abreImdb;
+  $('sheet').querySelectorAll('[data-foto]').forEach(i => i.addEventListener('change', async () => {
+    const f = i.files[0], p = perfis.find(y => y.id === i.dataset.foto); if (!f || !p) return;
+    try {
+      const foto = await prepararFoto(f);
+      await B.salvarFoto(p.id, foto); p.foto = foto;
+      desenhaQuem(); abrePerfis(); toast('Foto salva.');
+    } catch (e) { toast('Não consegui usar essa foto. Tente outra.'); }
+  }));
   $('sheet').querySelectorAll('.perf input').forEach(i => i.addEventListener('change', () => {
     const p = perfis.find(y => y.id === i.dataset.id), v = i.value.trim().slice(0, 20);
     if (!p || !v || v === p.nome) return;
@@ -503,7 +527,7 @@ function abrePerfis() {
 }
 $('quem').onclick = abrePerfis;
 function trocaPerfil(id) { eu = id; LS.set('pipoca.eu', id); junto = junto.filter(x => x !== id); LS.set('pipoca.junto', junto); hist = []; desenhaQuem(); reiniciaFila(); desenhaAba(); }
-function desenhaQuem() { const p = perfil(eu); $('quemAv').textContent = (p.nome[0] || '?').toUpperCase(); $('quemAv').style.background = p.cor; $('quemNome').textContent = grupo().map(nome).join(' + '); }
+function desenhaQuem() { const p = perfil(eu); $('quemAv').innerHTML = avDentro(p); $('quemAv').style.background = p.cor; $('quemNome').textContent = grupo().map(nome).join(' + '); }
 
 // ---------- Filtros e abas
 function desenhaFiltros() { $('filtros').innerHTML = FILTROS.map(([k, t]) => `<button class="chip" data-f="${k}" aria-pressed="${filtro === k}">${t}</button>`).join(''); }

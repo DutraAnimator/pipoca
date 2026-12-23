@@ -5,8 +5,10 @@ create table if not exists public.perfis (
   id text primary key,
   nome text not null,
   cor text not null,
-  ordem int not null default 0
+  ordem int not null default 0,
+  foto text
 );
+alter table public.perfis add column if not exists foto text;
 insert into public.perfis (id, nome, cor, ordem) values
   ('r', 'Rodrigo', '#ff8a5b', 1),
   ('c', 'Carol',   '#ff7eb6', 2),
