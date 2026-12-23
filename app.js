@@ -17,6 +17,14 @@ const img = (path, size) => (typeof path === 'string' && /^\/[\w.-]+$/.test(path
 
 const GEN = { 28: 'Ação', 12: 'Aventura', 16: 'Animação', 35: 'Comédia', 80: 'Crime', 99: 'Documentário', 18: 'Drama', 10751: 'Família', 14: 'Fantasia', 36: 'História', 27: 'Terror', 10402: 'Música', 9648: 'Mistério', 10749: 'Romance', 878: 'Ficção científica', 10770: 'Filme de TV', 53: 'Suspense', 10752: 'Guerra', 37: 'Faroeste', 10759: 'Ação e aventura', 10762: 'Infantil', 10763: 'Notícias', 10764: 'Reality', 10765: 'Ficção e fantasia', 10766: 'Novela', 10767: 'Talk show', 10768: 'Guerra e política' };
 const SEMTV = [10763, 10764, 10766, 10767];
+const GENEROS = [
+  ['', 'Todos os gêneros', null, null], ['acao', 'Ação', '28', '10759'], ['comedia', 'Comédia', '35', '35'],
+  ['terror', 'Terror', '27', null], ['romance', 'Romance', '10749', null], ['scifi', 'Ficção científica', '878', '10765'],
+  ['suspense', 'Suspense', '53', '9648'], ['drama', 'Drama', '18', '18'], ['crime', 'Crime', '80', '80'],
+  ['fantasia', 'Fantasia', '14', '10765'], ['aventura', 'Aventura', '12', '10759'], ['misterio', 'Mistério', '9648', '9648'],
+  ['familia', 'Família', '10751', '10751'], ['guerra', 'Guerra', '10752', '10768'], ['faroeste', 'Faroeste', '37', '37']
+];
+const GENERO = Object.fromEntries(GENEROS.map(([k, , movie, tv]) => [k, { movie, tv }]));
 const FILTROS = [['tudo', 'Tudo'], ['filme', 'Filmes'], ['serie', 'Séries'], ['animacao', 'Animação'], ['anime', 'Anime'], ['doc', 'Documentários']];
 
 // De onde vêm as sugestões de cada filtro (o app alterna entre elas)
@@ -65,6 +73,7 @@ function bancoSupabase() {
     async apagar(p, m, id) { ok(await sb.from('marcacoes').delete().eq('perfil', p).eq('midia', m).eq('tmdb_id', id)); },
     async lerConfig(ch) { const d = ok(await sb.from('config').select('valor').eq('chave', ch).maybeSingle()); return d ? d.valor : null; },
     async gravarConfig(ch, v) { ok(await sb.from('config').upsert({ chave: ch, valor: v })); },
+    async proximos() { const d = ok(await sb.from('config').select('chave,valor').like('chave', 'proximo:%')); return Object.fromEntries(d.map(r => [r.chave.slice(8), r.valor])); },
     ouvir(cb) { sb.channel('casa').on('postgres_changes', { event: '*', schema: 'public', table: 'marcacoes' }, cb).subscribe(); }
   };
 }
@@ -82,7 +91,8 @@ function bancoDemo() {
     async gravar(row) { db.marc = db.marc.filter(r => !igual(r, row.perfil, row.midia, row.tmdb_id)); db.marc.push({ ...row }); salva(); },
     async gravarVarios(rows) { for (const row of rows) { db.marc = db.marc.filter(r => !igual(r, row.perfil, row.midia, row.tmdb_id)); db.marc.push({ ...row }); } salva(); },
     async apagar(p, m, id) { db.marc = db.marc.filter(r => !igual(r, p, m, id)); salva(); },
-    async lerConfig() { return 'demo'; }, async gravarConfig() {}, ouvir() {}
+    async lerConfig() { return 'demo'; }, async gravarConfig() {}, ouvir() {},
+    async proximos() { return db.proximos || {}; }
   };
 }
 const B = DEMO ? bancoDemo() : bancoSupabase();
@@ -140,6 +150,8 @@ const capaHTML = (x, size, usarFundo) => {
 // ---------- Estado
 let perfis = [], eu = LS.get('pipoca.eu', null), filtro = LS.get('pipoca.filtro', 'tudo'), aba = 'descobrir', seg = 'quero';
 if (!PRED[filtro]) filtro = 'tudo';
+let genero = LS.get('pipoca.genero', ''); if (!GENERO[genero]) genero = '';
+let proximos = {};
 const marc = new Map();
 const minha = x => marc.get(eu + '|' + x.midia + '|' + x.id);
 const perfil = id => perfis.find(p => p.id === id) || { id, nome: '?', cor: '#888' };
@@ -170,7 +182,15 @@ const falhou = () => toast('Não consegui salvar. Confira a internet e tente de 
 let fila = [], fontes = [], vez = 0, geracao = 0, buscandoGer = -1, acabou = false, erroBusca = false;
 let junto = LS.get('pipoca.junto', []);
 const vistos = new Set();
-const passa = x => (PRED[filtro] || PRED.tudo)(x);
+const passaGenero = x => { const G = genero && GENERO[genero]; if (!G) return true; const ids = G[x.midia]; return !!ids && x.generos.includes(Number(ids)); };
+const passa = x => (PRED[filtro] || PRED.tudo)(x) && passaGenero(x);
+// Fontes do filtro de tipo; com um gênero escolhido, só as buscas do TMDB que aceitam esse gênero
+function fontesDoFiltro() {
+  const base = FONTES[filtro] || FONTES.tudo, G = genero && GENERO[genero];
+  if (!G) return base;
+  return base.filter(f => f.path.startsWith('/discover/') && G[f.midia])
+    .map(f => ({ ...f, params: { ...f.params, with_genres: [f.params.with_genres, G[f.midia]].filter(Boolean).join(',') } }));
+}
 const grupo = () => [eu, ...junto.filter(id => id !== eu && perfis.some(p => p.id === id))];
 const mk = (pid, x) => marc.get(pid + '|' + x.midia + '|' + x.id);
 const peso = r => r.status === 'quero' ? 1 : r.status === 'fora' ? -1 : r.nota ? r.nota - 3 : .3;
@@ -218,7 +238,7 @@ const livre = x => grupo().every(pid => { const r = mk(pid, x); return pid === e
 const ROTULO = { '/trending/all/week': 'Em alta esta semana', '/trending/movie/week': 'Em alta esta semana', '/trending/tv/week': 'Em alta esta semana', '/movie/now_playing': 'Nos cinemas agora' };
 function reiniciaFila() {
   geracao++; fila = []; vistos.clear(); acabou = false; erroBusca = false; vez = 0;
-  const gerais = (FONTES[filtro] || FONTES.tudo).map(f => ({ ...f, params: { ...f.params }, page: 1, fim: false,
+  const gerais = fontesDoFiltro().map(f => ({ ...f, params: { ...f.params }, page: 1, fim: false,
     por: ROTULO[f.path] || (f.params?.sort_by === 'vote_count.desc' ? 'Clássico bem avaliado' : 'Popular agora') }));
   // parecidos com o que você (e quem está junto) curtiu, do mais forte para o mais fraco
   const favs = [];
@@ -312,11 +332,14 @@ function notasExt(x) {
   pedidosExt.set(k, p);
   return p;
 }
+// Selinhos discretos: etiqueta do IMDb, tomatinho para a crítica do Rotten Tomatoes, pipoca para o público
+const ICO_TOMATE = '<svg class="mk" viewBox="0 0 18 18" aria-hidden="true"><circle cx="9" cy="10.5" r="6.5" fill="#e8432e"/><path d="M9 3.2l1.1 2 2.2-.5-1.3 1.8 1.5 1.3-2.2.1L9 9.6l-.3-1.7-2.2-.1 1.5-1.3-1.3-1.8 2.2.5z" fill="#3bb54a"/></svg>';
+const ICO_PIPOCA = '<svg class="mk" viewBox="0 0 18 18" aria-hidden="true"><circle cx="6" cy="6.2" r="2.4" fill="#ffe3a3"/><circle cx="9" cy="5" r="2.7" fill="#fff3d6"/><circle cx="12" cy="6.2" r="2.4" fill="#ffe3a3"/><path d="M3.8 7.4h10.4l-1.6 9H5.4z" fill="#fff"/><path d="M6.4 7.4l.8 9M9 7.4v9M11.6 7.4l-.8 9" stroke="#ff4d6d" stroke-width="1.4"/></svg>';
 const pilulas = (d, todas) => !d ? '' : [
-  d.imdb ? `<span class="pill imdb">IMDb ${fmt1(d.imdb)}</span>` : '',
-  d.rt ? `<span class="pill rt">RT ${Math.round(d.rt)}%</span>` : '',
-  todas && d.rtp ? `<span class="pill rtp">Público ${Math.round(d.rtp)}%</span>` : '',
-  todas && d.meta ? `<span class="pill meta">Metacritic ${Math.round(d.meta)}</span>` : ''
+  d.imdb ? `<span class="pill" title="IMDb"><b class="mk imdb">IMDb</b>${fmt1(d.imdb)}</span>` : '',
+  d.rt ? `<span class="pill" title="Rotten Tomatoes (crítica)">${ICO_TOMATE}${Math.round(d.rt)}%</span>` : '',
+  todas && d.rtp ? `<span class="pill" title="Rotten Tomatoes (público)">${ICO_PIPOCA}${Math.round(d.rtp)}%</span>` : '',
+  todas && d.meta ? `<span class="pill" title="Metacritic"><b class="mk meta">M</b>${Math.round(d.meta)}</span>` : ''
 ].join('');
 function preencheExt(x, todas) {
   notasExt(x).then(d => {
@@ -338,7 +361,9 @@ function desenhaDeck() {
       ? `<div class="vazio"><div class="giro"></div><p>Buscando sugestões…</p></div>`
       : erroBusca
         ? `<div class="vazio"><h3>Sem conexão</h3><p>Não consegui buscar sugestões agora.</p><p><button class="chip" id="bDeNovo" style="color:var(--ink)">Tentar de novo</button></p></div>`
-        : `<div class="vazio"><h3>Acabou por aqui</h3><p>Você já passou por tudo o que o TMDB tem nesta categoria. Troque o filtro lá em cima.</p></div>`;
+        : genero && !fontesDoFiltro().length
+          ? `<div class="vazio"><h3>Sem ${esc(GENEROS.find(g => g[0] === genero)[1])} aqui</h3><p>O TMDB não separa esse gênero para ${filtro === 'serie' ? 'séries' : 'este tipo'}. Tente Filmes ou Tudo.</p></div>`
+          : `<div class="vazio"><h3>Acabou por aqui</h3><p>Você já passou por tudo o que o TMDB tem nesta categoria. Troque o filtro lá em cima.</p></div>`;
     const b = $('bDeNovo'); if (b) b.onclick = () => { erroBusca = false; encher(); };
     return;
   }
@@ -476,11 +501,21 @@ function abreFicha(x) {
       <div id="fMais"></div>
       <a class="trailer" id="fTrailer" href="${yt}" target="_blank" rel="noopener"><svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg>Ver trailer no YouTube</a>
       <div class="acoes"><button class="v" data-a="visto" aria-pressed="${meu?.status === 'visto'}">Já vi</button><button class="q" data-a="quero" aria-pressed="${meu?.status === 'quero'}">Quero ver</button><button class="f" data-a="fora" aria-pressed="${meu?.status === 'fora'}">Sem interesse</button></div>
+      ${meu?.status === 'quero' ? `<p style="margin:10px 0 0;text-align:center"><button class="chip" id="meuProx" aria-pressed="${proximos[eu] === x.midia + '|' + x.id}" style="${proximos[eu] === x.midia + '|' + x.id ? '' : 'color:var(--star)'}">${proximos[eu] === x.midia + '|' + x.id ? '⭐ É o seu próximo na TV' : '⭐ Meu próximo'}</button></p>` : ''}
       ${meu?.status === 'visto' ? `<p style="margin:10px 0 0;text-align:center"><button class="chip" id="mudaNota" style="color:var(--star)">${meu.nota ? 'Sua nota: ' + meu.nota + ' de 5. Mudar' : 'Dar uma nota'}</button></p>` : ''}
       <p class="nacasa">${linhaCasa(x)}</p>
     </div>`);
   $('fx').onclick = fecha;
   const mn = $('mudaNota'); if (mn) mn.onclick = () => abreNota(x);
+  const mp = $('meuProx'); if (mp) mp.onclick = async () => {
+    const v = x.midia + '|' + x.id;
+    try {
+      await B.gravarConfig('proximo:' + eu, v); proximos[eu] = v;
+      mp.setAttribute('aria-pressed', 'true'); mp.style.color = ''; mp.textContent = '⭐ É o seu próximo na TV';
+      toast('Pronto: ' + x.titulo + ' é o seu próximo na TV.');
+      if (aba === 'lista') desenhaLista();
+    } catch (e) { toast('Não consegui salvar agora. Tente de novo.'); }
+  };
   $('sheet').querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
     const a = b.dataset.a, naFrente = fila[0] && chave(fila[0]) === chave(x) && aba === 'descobrir';
     fecha();
@@ -587,11 +622,18 @@ $('filtros').addEventListener('click', e => {
   const b = e.target.closest('[data-f]'); if (!b || b.dataset.f === filtro) return;
   filtro = b.dataset.f; LS.set('pipoca.filtro', filtro); desenhaFiltros(); reiniciaFila();
 });
+function desenhaGeneros() { $('generos').innerHTML = GENEROS.map(([k, t]) => `<button class="chip" data-g="${k}" aria-pressed="${genero === k}">${t}</button>`).join(''); }
+$('generos').addEventListener('click', e => {
+  const b = e.target.closest('[data-g]'); if (!b) return;
+  const novo = b.dataset.g === genero ? '' : b.dataset.g;
+  genero = novo; LS.set('pipoca.genero', genero); desenhaGeneros(); reiniciaFila();
+});
 const ABAS = ['descobrir', 'lista', 'casa'];
 function vaiPara(t) {
   aba = t;
   ABAS.forEach(a => { $('v-' + a).hidden = a !== t; $('t-' + a).setAttribute('aria-pressed', a === t); });
   $('filtros').hidden = t !== 'descobrir';
+  $('generos').hidden = t !== 'descobrir';
   desenhaAba();
 }
 ABAS.forEach(a => $('t-' + a).onclick = () => vaiPara(a));
@@ -605,7 +647,7 @@ function desenhaLista() {
   const meus = [...marc.values()].filter(r => r.perfil === eu);
   $('seg').innerHTML = SEGS.map(([k, t]) => `<button data-s="${k}" aria-pressed="${seg === k}">${t} (${meus.filter(r => r.status === k).length})</button>`).join('');
   const it = meus.filter(r => r.status === seg).sort((a, b) => String(b.atualizado).localeCompare(String(a.atualizado)));
-  $('lista').innerHTML = it.length ? it.map(r => linhaItem(r, seg === 'visto' ? `<p class="stars">${r.nota ? estrelas(r.nota) : '<span style="color:var(--mut);letter-spacing:0">Sem nota ainda</span>'}</p>` : '')).join('')
+  $('lista').innerHTML = it.length ? it.map(r => linhaItem(r, seg === 'quero' && proximos[eu] === r.midia + '|' + r.tmdb_id ? '<p class="stars" style="letter-spacing:0">⭐ Seu próximo na TV</p>' : seg === 'visto' ? `<p class="stars">${r.nota ? estrelas(r.nota) : '<span style="color:var(--mut);letter-spacing:0">Sem nota ainda</span>'}</p>` : '')).join('')
     : `<p class="nada">${seg === 'quero' ? 'Arraste um cartaz para a direita para guardar aqui.' : seg === 'visto' ? 'Arraste para a esquerda o que você já viu e dê sua nota.' : 'O que for para a lixeira aparece aqui, caso mude de ideia.'}</p>`;
 }
 $('seg').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b) return; seg = b.dataset.s; desenhaLista(); });
@@ -774,6 +816,7 @@ async function iniciar() {
     if (!DEMO) { TOKEN = await B.lerConfig('tmdb_token'); if (!TOKEN) { mostra('telaChave'); return; } }
     MDB = DEMO ? 'demo' : await B.lerConfig('mdblist_key').catch(() => null);
     perfis = await B.perfis();
+    proximos = await B.proximos().catch(() => ({}));
     marc.clear();
     (await B.marcacoes()).forEach(r => marc.set(kRow(r), r));
     if (!ouvindo) {
@@ -799,7 +842,7 @@ async function iniciar() {
 function abreApp() {
   mostra('telaApp');
   $('avisoDemo').hidden = !DEMO;
-  desenhaQuem(); desenhaFiltros(); vaiPara('descobrir'); reiniciaFila();
+  desenhaQuem(); desenhaFiltros(); desenhaGeneros(); vaiPara('descobrir'); reiniciaFila();
 }
 
 // ---------- Demonstração (sem chaves): alguns títulos de exemplo, sem cartazes
