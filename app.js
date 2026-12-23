@@ -289,6 +289,42 @@ async function encher() {
 const sinais = x => perfis.map(p => p.id).filter(q => q !== eu).map(q => [q, mk(q, x)]).filter(([, r]) => positivo(r))
   .map(([q, r]) => r.status === 'quero' ? nome(q) + ' quer ver' : nome(q) + ' deu ' + r.nota);
 
+
+// ---------- Notas do IMDb e do Rotten Tomatoes (pelo MDBList, com a chave da casa)
+let MDB = null, mdbParado = false;
+const pedidosExt = new Map();
+const fmt1 = n => (Math.round(n * 10) / 10).toFixed(1).replace('.', ',');
+function notasExt(x) {
+  if (!MDB || mdbParado) return Promise.resolve(null);
+  const k = 'pipoca.ext.' + x.midia + '.' + x.id, c = LS.get(k, null);
+  if (c && Date.now() - c.t < 7 * 864e5) return Promise.resolve(c);
+  if (pedidosExt.has(k)) return pedidosExt.get(k);
+  const p = (async () => {
+    if (DEMO) { const h = hash(x.titulo); const d = { t: Date.now(), imdb: 6 + (h % 30) / 10, rt: 55 + h % 45, rtp: 60 + h % 38, meta: 50 + h % 45 }; LS.set(k, d); return d; }
+    const r = await fetch(`https://api.mdblist.com/tmdb/${x.midia === 'tv' ? 'show' : 'movie'}/${x.id}?apikey=${encodeURIComponent(MDB)}`);
+    if (r.status === 401 || r.status === 403) { mdbParado = true; toast('A chave do MDBList não foi aceita. Confira no seu perfil.'); return null; }
+    if (r.status === 429) { mdbParado = true; return null; }
+    if (!r.ok) return null;
+    const j = await r.json(), nota = src => { const v = (j.ratings || []).find(a => a.source === src); return v && typeof v.value === 'number' && v.value > 0 ? v.value : null; };
+    const d = { t: Date.now(), imdb: nota('imdb'), rt: nota('tomatoes'), rtp: nota('tomatoesaudience'), meta: nota('metacritic') };
+    LS.set(k, d); return d;
+  })().catch(() => null).finally(() => pedidosExt.delete(k));
+  pedidosExt.set(k, p);
+  return p;
+}
+const pilulas = (d, todas) => !d ? '' : [
+  d.imdb ? `<span class="pill imdb">IMDb ${fmt1(d.imdb)}</span>` : '',
+  d.rt ? `<span class="pill rt">RT ${Math.round(d.rt)}%</span>` : '',
+  todas && d.rtp ? `<span class="pill rtp">Público ${Math.round(d.rtp)}%</span>` : '',
+  todas && d.meta ? `<span class="pill meta">Metacritic ${Math.round(d.meta)}</span>` : ''
+].join('');
+function preencheExt(x, todas) {
+  notasExt(x).then(d => {
+    if (!d) return;
+    document.querySelectorAll(`.ext[data-k="${chave(x)}"]`).forEach(el => { el.innerHTML = pilulas(d, todas || el.dataset.todas === '1'); });
+  });
+}
+
 // ---------- Baralho
 let assinatura = '', arrastando = false, pendente = false;
 function desenhaDeck() {
@@ -312,11 +348,12 @@ function desenhaDeck() {
     return `<article class="card ${i ? 'b' + i : ''}" data-k="${esc(chave(x))}" style="z-index:${3 - i}" ${i ? 'aria-hidden="true"' : ''}>
       <div class="art">${capaHTML(x, 'w500')}</div><div class="sombra"></div>
       <span class="stamp sq">Quero ver</span><span class="stamp sv">Já vi</span><span class="stamp sp">Pular</span>
-      <div class="cap">${badge}<h2>${esc(x.titulo)}</h2><p class="meta">${meta(x)}</p></div>
+      <div class="cap">${badge}<h2>${esc(x.titulo)}</h2><p class="meta">${meta(x)}</p><p class="ext" data-k="${esc(chave(x))}"></p></div>
       ${i ? '' : '<button class="info" aria-label="Ver detalhes"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5h.01"/></svg></button>'}
     </article>`;
   }).reverse().join('');
   ligaArrasto(deck.querySelector('.card:not(.b1):not(.b2)'), q[0]);
+  q.forEach(x => preencheExt(x));
 }
 const topo = () => $('deck').querySelector('.card:not(.b1):not(.b2)');
 const DIR = { quero: 'r', visto: 'l', pular: 'up', fora: 'down' };
@@ -431,7 +468,7 @@ function abreFicha(x) {
   const meu = minha(x);
   const yt = 'https://www.youtube.com/results?search_query=' + encodeURIComponent((x.orig || x.titulo) + ' ' + (x.ano || '') + ' trailer');
   abre(`<div class="capa" id="fCapa">${capaHTML(x, 'w500', true)}<div class="sombra"></div><button class="fechar" id="fx" aria-label="Fechar"><svg width="20" height="20" viewBox="0 0 24 24" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
-    <div class="cap"><h2>${esc(x.titulo)}</h2><p class="meta" id="fMeta">${meta(x)}</p></div></div>
+    <div class="cap"><h2>${esc(x.titulo)}</h2><p class="meta" id="fMeta">${meta(x)}</p><p class="ext" data-k="${esc(chave(x))}" data-todas="1"></p></div></div>
     <div class="corpo">
       <p class="orig" id="fOrig">${x.orig && x.orig !== x.titulo ? 'Título original: ' + esc(x.orig) : ''}</p>
       <div class="tags" id="fTags">${x.generos.map(g => GEN[g] ? `<span>${esc(GEN[g])}</span>` : '').join('')}</div>
@@ -450,6 +487,7 @@ function abreFicha(x) {
     if (naFrente) agir(x, a); else { agir(x, a, false); }
   });
   carregaDetalhes(x);
+  preencheExt(x, true);
 }
 async function carregaDetalhes(x) {
   const k = chave(x);
@@ -501,8 +539,22 @@ function abrePerfis() {
     ${perfis.map(p => `<div class="perf"><label class="poefoto" aria-label="Trocar a foto de ${esc(p.nome)}">${av(p.id)}<input type="file" accept="image/*" data-foto="${esc(p.id)}" hidden></label><input id="nome-${esc(p.id)}" data-id="${esc(p.id)}" value="${esc(p.nome)}" maxlength="20" aria-label="Nome do perfil"><button data-p="${esc(p.id)}" aria-pressed="${eu === p.id}">${eu === p.id ? 'Sou eu' : 'Escolher'}</button></div>`).join('')}
     <h3 style="font-size:24px;margin-top:20px">Assistindo junto agora?</h3><p>Marque quem está no sofá: some o que alguém já viu e as sugestões misturam o gosto de vocês.</p>
     <div class="lin" style="justify-content:flex-start">${perfis.filter(p => p.id !== eu).map(p => `<button class="chip" data-j="${esc(p.id)}" aria-pressed="${junto.includes(p.id)}">${esc(p.nome)}</button>`).join('')}</div>
+    <h3 style="font-size:24px;margin-top:20px">Notas do IMDb e do Rotten Tomatoes</h3>
+    ${MDB ? '<p>Ligado. As etiquetas aparecem nos cartazes e na ficha.</p>' : `<p>Cole a chave do MDBList (mdblist.com, Preferences, API Access). Basta uma vez para a casa toda.</p>
+    <div class="perf"><input id="chaveMdb" type="password" autocomplete="off" spellcheck="false" aria-label="Chave do MDBList" placeholder="Chave do MDBList"><button id="salvaMdb">Salvar</button></div><p class="erro" id="erroMdb" role="status"></p>`}
     <div class="lin" style="margin-top:16px"><button id="bImdb">Importar do IMDb</button>${DEMO ? '' : '<button id="bSair">Sair da conta da casa</button>'}<button class="forte" id="okPerf">Pronto</button></div></div>`);
   $('bImdb').onclick = abreImdb;
+  const sm = $('salvaMdb');
+  if (sm) sm.onclick = async () => {
+    const v = $('chaveMdb').value.trim(); if (!v) return;
+    $('erroMdb').textContent = 'Testando…';
+    try {
+      const r = await fetch('https://api.mdblist.com/tmdb/movie/157336?apikey=' + encodeURIComponent(v));
+      if (!r.ok) { $('erroMdb').textContent = r.status === 401 || r.status === 403 ? 'O MDBList não aceitou essa chave.' : 'Não consegui testar agora.'; return; }
+      await B.gravarConfig('mdblist_key', v); MDB = v; mdbParado = false;
+      toast('Notas do IMDb e do Rotten Tomatoes ligadas.'); abrePerfis(); assinatura = ''; desenhaDeck();
+    } catch (e) { $('erroMdb').textContent = 'Não consegui testar agora. Confira a internet.'; }
+  };
   $('sheet').querySelectorAll('[data-foto]').forEach(i => i.addEventListener('change', async () => {
     const f = i.files[0], p = perfis.find(y => y.id === i.dataset.foto); if (!f || !p) return;
     try {
@@ -720,6 +772,7 @@ async function iniciar() {
   try {
     if (!(await B.sessao())) { mostra('telaEntrar'); return; }
     if (!DEMO) { TOKEN = await B.lerConfig('tmdb_token'); if (!TOKEN) { mostra('telaChave'); return; } }
+    MDB = DEMO ? 'demo' : await B.lerConfig('mdblist_key').catch(() => null);
     perfis = await B.perfis();
     marc.clear();
     (await B.marcacoes()).forEach(r => marc.set(kRow(r), r));
