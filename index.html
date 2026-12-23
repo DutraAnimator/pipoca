@@ -89,7 +89,8 @@ h1,h2,h3{margin:0;font-weight:400;line-height:1.05}
 <div class="tela" id="telaApp" hidden>
 <style>
 .top{display:flex;align-items:center;justify-content:space-between;padding:max(10px,env(safe-area-inset-top)) 16px 4px}
-.quem{display:flex;align-items:center;gap:8px;padding:5px 12px 5px 5px;border-radius:99px;background:var(--panel);min-height:44px;font-weight:600}
+.quem{display:flex;align-items:center;gap:8px;padding:5px 12px 5px 5px;border-radius:99px;background:var(--panel);min-height:44px;font-weight:600;max-width:62%}
+.quem span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .quem .av{width:32px;height:32px;font-size:15px}
 .demo{margin:0 16px;padding:6px 12px;border-radius:10px;background:var(--panel);color:var(--star);font-size:13px}
 .filtros{display:flex;gap:8px;overflow-x:auto;padding:8px 16px 10px;scrollbar-width:none}
@@ -117,6 +118,7 @@ h1,h2,h3{margin:0;font-weight:400;line-height:1.05}
 .cap h2{font:400 clamp(32px,8.5vw,44px)/1.02 var(--disp);text-shadow:0 2px 12px rgba(0,0,0,.6);overflow-wrap:anywhere}
 .cap .meta{margin:8px 0 0;color:#f3dfe5;font-size:15px}
 .badge{display:inline-block;margin:0 0 10px;padding:4px 10px;border-radius:99px;background:var(--quero);color:#fff;font-size:14px;font-weight:700}
+.badge.por{background:rgba(0,0,0,.55);color:var(--star);font-weight:600}
 .info{position:absolute;top:12px;right:12px;width:44px;height:44px;border-radius:50%;background:rgba(0,0,0,.5);display:grid;place-items:center}
 .stamp{position:absolute;top:26px;padding:6px 14px;border:4px solid;border-radius:12px;font:400 30px/1 var(--disp);opacity:0;pointer-events:none;background:rgba(0,0,0,.25)}
 .sq{left:20px;color:var(--quero);transform:rotate(-12deg)}
@@ -184,6 +186,7 @@ h1,h2,h3{margin:0;font-weight:400;line-height:1.05}
 <section class="view casa" id="v-casa" hidden>
   <div class="pad">
     <div class="gente" id="gente"></div>
+    <button class="forte" id="bRoleta" style="width:100%;margin:8px 0 4px">Sortear o filme da noite</button>
     <h3 class="t">Pra ver juntos</h3>
     <p class="sub">Títulos que mais de uma pessoa quer ver.</p>
     <div id="juntos"></div>
@@ -245,6 +248,11 @@ h1,h2,h3{margin:0;font-weight:400;line-height:1.05}
 .perf input{flex:1;min-height:44px;font:16px Figtree,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:0 12px}
 .perf button{min-height:44px;padding:0 14px;border-radius:10px;background:var(--bg);font-weight:700}
 .perf button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+.roda{position:relative;width:min(300px,80vw);margin:8px auto 12px}
+.roda svg{display:block;width:100%;height:auto;transition:transform 4.2s cubic-bezier(.12,.7,.08,1)}
+.seta{position:absolute;left:50%;top:-6px;translate:-50% 0;width:0;height:0;border:14px solid transparent;border-top:24px solid var(--ink);z-index:2}
+.ganhou{display:flex;gap:12px;align-items:center;text-align:left;margin:6px 0 12px;padding:10px;border-radius:14px;background:var(--bg)}
+.ganhou .th{width:64px;height:96px}
 .toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom,0px));translate:-50% 0;max-width:calc(100% - 32px);padding:12px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font-weight:600;z-index:20;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 </style>
 <div class="fundo" id="fundo" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>

@@ -143,38 +143,91 @@ const minha = x => marc.get(eu + '|' + x.midia + '|' + x.id);
 const perfil = id => perfis.find(p => p.id === id) || { id, nome: '?', cor: '#888' };
 const nome = id => perfil(id).nome;
 const av = id => { const p = perfil(id); return `<span class="av" style="background:${/^#[0-9a-f]{3,8}$/i.test(p.cor) ? p.cor : '#888'}">${esc((p.nome[0] || '?').toUpperCase())}</span>`; };
-const querem = x => perfis.map(p => p.id).filter(id => marc.get(id + '|' + x.midia + '|' + x.id)?.status === 'quero');
 
 const toast = (txt) => { const t = $('toast'); t.textContent = txt; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, 3200); };
 const falhou = () => toast('Não consegui salvar. Confira a internet e tente de novo.');
 
-// ---------- Fila de sugestões
+// ---------- Fila de sugestões (o "cérebro" do app)
+// Cada pessoa tem um gosto calculado das marcações: gêneros, época e idioma.
+// Quero ver soma 1, nota 5 soma 2, nota 4 soma 1, nota 2 tira 1, nota 1 tira 2, lixeira tira 1.
+// Quem costuma concordar com você na casa pesa mais nas sugestões.
 let fila = [], fontes = [], vez = 0, geracao = 0, buscandoGer = -1, acabou = false, erroBusca = false;
+let junto = LS.get('pipoca.junto', []);
 const vistos = new Set();
 const passa = x => (PRED[filtro] || PRED.tudo)(x);
-const gosto = () => {
-  const g = {};
+const grupo = () => [eu, ...junto.filter(id => id !== eu && perfis.some(p => p.id === id))];
+const mk = (pid, x) => marc.get(pid + '|' + x.midia + '|' + x.id);
+const peso = r => r.status === 'quero' ? 1 : r.status === 'fora' ? -1 : r.nota ? r.nota - 3 : .3;
+const positivo = r => !!r && (r.status === 'quero' || (r.status === 'visto' && (r.nota || 0) >= 4));
+const negativo = r => !!r && (r.status === 'fora' || (r.status === 'visto' && !!r.nota && r.nota <= 2));
+function perfilGosto(pid) {
+  const g = {}, d = {}, l = {}; let n = 0;
   for (const r of marc.values()) {
-    if (r.perfil !== eu) continue;
-    const w = r.status === 'quero' ? 1 : r.status === 'visto' ? (r.nota ? (r.nota - 3) * .8 : .3) : -.6;
+    if (r.perfil !== pid) continue;
+    const w = peso(r); n++;
     for (const id of (r.generos || [])) g[id] = (g[id] || 0) + w;
+    if (r.ano) { const k = Math.floor(r.ano / 10); d[k] = (d[k] || 0) + w; }
+    if (r.lingua) l[r.lingua] = (l[r.lingua] || 0) + w;
   }
-  return g;
-};
+  return { g, d, l, s: 1 / Math.sqrt(n + 1) };
+}
+const notaGosto = (G, x) => G.s * (x.generos.reduce((a, id) => a + (G.g[id] || 0), 0) * .6 + (x.ano ? (G.d[Math.floor(x.ano / 10)] || 0) : 0) * .4 + (G.l[x.lingua] || 0) * .3);
+function similaridade(a, b) {
+  let ac = 0, dis = 0, n = 0;
+  for (const r of marc.values()) {
+    if (r.perfil !== a) continue;
+    const o = marc.get(b + '|' + r.midia + '|' + r.tmdb_id); if (!o) continue;
+    n++;
+    const pa = positivo(r), pb = positivo(o), na = negativo(r), nb = negativo(o);
+    if ((pa && pb) || (na && nb)) ac++; else if ((pa && nb) || (na && pb)) dis++;
+  }
+  return (ac - dis) / (n + 3);
+}
+function contexto() {
+  const g = grupo(), outros = perfis.map(p => p.id).filter(id => !g.includes(id) || id !== eu);
+  const sim = {}; for (const q of outros) sim[q] = q === eu ? 0 : similaridade(eu, q);
+  return { gostos: g.map(perfilGosto), outros: outros.filter(q => q !== eu), sim };
+}
+function pontua(x, ctx) {
+  let s = ctx.gostos.reduce((a, G) => a + notaGosto(G, x), 0) / ctx.gostos.length;
+  for (const q of ctx.outros) {
+    const r = mk(q, x);
+    if (positivo(r)) s += 1 + 2 * Math.max(0, ctx.sim[q]) + (junto.includes(q) ? 1.5 : 0);
+    else if (negativo(r)) s -= .3 + Math.max(0, ctx.sim[q]);
+  }
+  return s + (x._bonus || 0) + Math.random() * 1.2;
+}
+// Livre: eu ainda não marquei, e ninguém que está assistindo junto já viu ou descartou
+const livre = x => grupo().every(pid => { const r = mk(pid, x); return pid === eu ? !r : !(r && (r.status === 'visto' || r.status === 'fora')); });
+const ROTULO = { '/trending/all/week': 'Em alta esta semana', '/trending/movie/week': 'Em alta esta semana', '/trending/tv/week': 'Em alta esta semana', '/movie/now_playing': 'Nos cinemas agora' };
 function reiniciaFila() {
   geracao++; fila = []; vistos.clear(); acabou = false; erroBusca = false; vez = 0;
-  fontes = (FONTES[filtro] || FONTES.tudo).map(f => ({ ...f, params: { ...f.params }, page: 1, fim: false }));
-  // parecidos com o que você quer ver ou deu nota alta
-  [...marc.values()].filter(r => r.perfil === eu && (r.status === 'quero' || (r.nota || 0) >= 4))
-    .sort((a, b) => String(b.atualizado).localeCompare(String(a.atualizado))).slice(0, 6)
-    .forEach(r => fontes.splice(1 + (vez++ % fontes.length), 0, { path: `/${r.midia}/${r.tmdb_id}/recommendations`, midia: r.midia, params: {}, page: 1, max: 1, fim: false }));
-  vez = 0;
-  // o que alguém da casa quer ver vem primeiro
+  const gerais = (FONTES[filtro] || FONTES.tudo).map(f => ({ ...f, params: { ...f.params }, page: 1, fim: false,
+    por: ROTULO[f.path] || (f.params?.sort_by === 'vote_count.desc' ? 'Clássico bem avaliado' : 'Popular agora') }));
+  // parecidos com o que você (e quem está junto) curtiu, do mais forte para o mais fraco
+  const favs = [];
+  grupo().forEach((pid, i) => {
+    [...marc.values()].filter(r => r.perfil === pid && peso(r) >= 1)
+      .sort((a, b) => peso(b) - peso(a) || String(b.atualizado).localeCompare(String(a.atualizado)))
+      .slice(0, i ? 4 : 8).forEach(r => favs.push(r));
+  });
+  const recs = favs.map(r => {
+    const quem = r.perfil === eu ? 'você' : nome(r.perfil);
+    const por = r.status === 'quero' ? (r.perfil === eu ? 'Parecido com ' + r.titulo : nome(r.perfil) + ' quer ver algo assim') : `Porque ${quem} deu ${r.nota} para ${r.titulo}`;
+    return { path: `/${r.midia}/${r.tmdb_id}/recommendations`, midia: r.midia, params: {}, page: 1, max: 2, fim: false, por, bonus: 1 + Math.max(0, peso(r) - 1) * .5 };
+  });
+  fontes = [];
+  for (let i = 0; i < Math.max(gerais.length, recs.length); i++) { if (gerais[i]) fontes.push(gerais[i]); if (recs[i]) fontes.push(recs[i]); }
+  // o que alguém da casa quer ver ou deu nota alta vem primeiro
+  const ctx = contexto(), casa = [];
   for (const r of marc.values()) {
-    if (r.perfil === eu || r.status !== 'quero') continue;
+    if (r.perfil === eu || !positivo(r)) continue;
     const x = deRow(r);
-    if (passa(x) && !minha(x) && !vistos.has(chave(x))) { vistos.add(chave(x)); fila.push(x); }
+    if (vistos.has(chave(x)) || !passa(x) || !livre(x)) continue;
+    vistos.add(chave(x)); x._p = pontua(x, ctx); casa.push(x);
   }
+  casa.sort((a, b) => b._p - a._p);
+  fila.push(...casa.slice(0, 15));
   assinatura = '';
   desenhaDeck();
   encher();
@@ -193,12 +246,17 @@ async function encher() {
       if (ger !== geracao) return;
       f.page++;
       if (f.page > Math.min(j.total_pages || 1, f.max || 25)) f.fim = true;
-      const g = gosto();
+      const ctx = contexto();
       const novos = (j.results || []).map(r => norm(r, f.midia))
-        .filter(x => x && (x.poster || DEMO) && x.titulo && passa(x) && !minha(x) && !vistos.has(chave(x)));
-      novos.forEach(x => { x._p = x.generos.reduce((s, id) => s + (g[id] || 0), 0) * .6 + Math.random() * 2.5; });
+        .filter(x => x && (x.poster || DEMO) && x.titulo && passa(x) && livre(x) && !vistos.has(chave(x)));
+      novos.forEach(x => { x._por = f.por; x._bonus = f.bonus || 0; x._p = pontua(x, ctx); });
       novos.sort((a, b) => b._p - a._p);
-      for (const x of novos) { vistos.add(chave(x)); fila.push(x); }
+      // os que combinam pouco com vocês ficam de fora desta leva
+      const bons = novos.filter((x, i) => i < 4 || x._p > -0.5);
+      for (const x of bons) { vistos.add(chave(x)); fila.push(x); }
+      // reordena o que ainda não apareceu, mantendo os 3 cartões da frente
+      const frente = fila.slice(0, 3), resto = fila.slice(3).sort((a, b) => (b._p || 0) - (a._p || 0));
+      fila = frente.concat(resto);
       fila.slice(0, 4).forEach(x => { const s = img(x.poster, 'w500'); if (s) new Image().src = s; });
       desenhaDeck();
     }
@@ -211,13 +269,16 @@ async function encher() {
     if (ger === geracao) desenhaDeck();
   }
 }
+// Etiqueta do cartão: o que a casa acha, ou por que ele apareceu
+const sinais = x => perfis.map(p => p.id).filter(q => q !== eu).map(q => [q, mk(q, x)]).filter(([, r]) => positivo(r))
+  .map(([q, r]) => r.status === 'quero' ? nome(q) + ' quer ver' : nome(q) + ' deu ' + r.nota);
 
 // ---------- Baralho
 let assinatura = '', arrastando = false, pendente = false;
 function desenhaDeck() {
   if (arrastando) { pendente = true; return; }
   const q = fila.slice(0, 3), deck = $('deck');
-  const sig = q.map(x => chave(x) + ':' + querem(x).join('')).join(',') + '|' + (q.length ? '' : (buscandoGer === geracao) + ':' + acabou + ':' + erroBusca);
+  const sig = q.map(x => chave(x) + ':' + sinais(x).join('')).join(',') + '|' + (q.length ? '' : (buscandoGer === geracao) + ':' + acabou + ':' + erroBusca);
   if (sig === assinatura && deck.childElementCount) return;
   assinatura = sig;
   if (!q.length) {
@@ -230,8 +291,8 @@ function desenhaDeck() {
     return;
   }
   deck.innerHTML = q.map((x, i) => {
-    const outros = querem(x).filter(p => p !== eu);
-    const badge = outros.length ? `<p class="badge">${esc(outros.map(nome).join(' e '))} ${outros.length > 1 ? 'querem' : 'quer'} ver</p>` : '';
+    const sn = sinais(x);
+    const badge = sn.length ? `<p class="badge">${esc(sn.join(' · '))}</p>` : x._por ? `<p class="badge por">${esc(x._por)}</p>` : '';
     return `<article class="card ${i ? 'b' + i : ''}" data-k="${esc(chave(x))}" style="z-index:${3 - i}" ${i ? 'aria-hidden="true"' : ''}>
       <div class="art">${capaHTML(x, 'w500')}</div><div class="sombra"></div>
       <span class="stamp sq">Quero ver</span><span class="stamp sv">Já vi</span><span class="stamp sp">Pular</span>
@@ -422,6 +483,8 @@ function abreNota(x) {
 function abrePerfis() {
   abre(`<div class="box" style="text-align:left"><h3>Quem está escolhendo?</h3><p>Cada pessoa tem a própria lista e as próprias notas. Toque no nome para mudar.</p>
     ${perfis.map(p => `<div class="perf">${av(p.id)}<input id="nome-${esc(p.id)}" data-id="${esc(p.id)}" value="${esc(p.nome)}" maxlength="20" aria-label="Nome do perfil"><button data-p="${esc(p.id)}" aria-pressed="${eu === p.id}">${eu === p.id ? 'Sou eu' : 'Escolher'}</button></div>`).join('')}
+    <h3 style="font-size:24px;margin-top:20px">Assistindo junto agora?</h3><p>Marque quem está no sofá: some o que alguém já viu e as sugestões misturam o gosto de vocês.</p>
+    <div class="lin" style="justify-content:flex-start">${perfis.filter(p => p.id !== eu).map(p => `<button class="chip" data-j="${esc(p.id)}" aria-pressed="${junto.includes(p.id)}">${esc(p.nome)}</button>`).join('')}</div>
     <div class="lin" style="margin-top:16px"><button id="bImdb">Importar do IMDb</button>${DEMO ? '' : '<button id="bSair">Sair da conta da casa</button>'}<button class="forte" id="okPerf">Pronto</button></div></div>`);
   $('bImdb').onclick = abreImdb;
   $('sheet').querySelectorAll('.perf input').forEach(i => i.addEventListener('change', () => {
@@ -430,12 +493,17 @@ function abrePerfis() {
     p.nome = v; desenhaQuem(); B.renomear(p.id, v).catch(falhou);
   }));
   $('sheet').querySelectorAll('[data-p]').forEach(b => b.onclick = () => { trocaPerfil(b.dataset.p); fecha(); });
-  $('okPerf').onclick = () => { fecha(); desenhaAba(); };
+  const juntoAntes = junto.join();
+  $('sheet').querySelectorAll('[data-j]').forEach(b => b.onclick = () => {
+    const id = b.dataset.j; junto = junto.includes(id) ? junto.filter(x => x !== id) : junto.concat(id);
+    LS.set('pipoca.junto', junto); b.setAttribute('aria-pressed', junto.includes(id)); desenhaQuem();
+  });
+  $('okPerf').onclick = () => { fecha(); if (junto.join() !== juntoAntes) reiniciaFila(); desenhaAba(); };
   const s = $('bSair'); if (s) s.onclick = async () => { fecha(); await B.sair(); location.reload(); };
 }
 $('quem').onclick = abrePerfis;
-function trocaPerfil(id) { eu = id; LS.set('pipoca.eu', id); hist = []; desenhaQuem(); reiniciaFila(); desenhaAba(); }
-function desenhaQuem() { const p = perfil(eu); $('quemAv').textContent = (p.nome[0] || '?').toUpperCase(); $('quemAv').style.background = p.cor; $('quemNome').textContent = p.nome; }
+function trocaPerfil(id) { eu = id; LS.set('pipoca.eu', id); junto = junto.filter(x => x !== id); LS.set('pipoca.junto', junto); hist = []; desenhaQuem(); reiniciaFila(); desenhaAba(); }
+function desenhaQuem() { const p = perfil(eu); $('quemAv').textContent = (p.nome[0] || '?').toUpperCase(); $('quemAv').style.background = p.cor; $('quemNome').textContent = grupo().map(nome).join(' + '); }
 
 // ---------- Filtros e abas
 function desenhaFiltros() { $('filtros').innerHTML = FILTROS.map(([k, t]) => `<button class="chip" data-f="${k}" aria-pressed="${filtro === k}">${t}</button>`).join(''); }
@@ -489,6 +557,60 @@ function desenhaCasa() {
 }
 $('v-casa').addEventListener('click', abrePorLinha);
 
+
+
+// ---------- Roleta: sorteia de quem é a vez e um título da lista "Quero ver" dessa pessoa
+let roda = 0;
+function abreRoleta() {
+  let part = perfis.map(p => p.id).filter(id => grupo().length > 1 ? grupo().includes(id) : true);
+  const lista = pid => [...marc.values()].filter(r => r.perfil === pid && r.status === 'quero' &&
+    part.every(q => q === pid || !['visto', 'fora'].includes(marc.get(q + '|' + r.midia + '|' + r.tmdb_id)?.status)));
+  const desenha = () => {
+    const comLista = part.filter(pid => lista(pid).length);
+    const n = comLista.length;
+    const fatias = n === 1 ? `<circle cx="100" cy="100" r="96" fill="${perfil(comLista[0]).cor}"/>`
+      : comLista.map((pid, i) => {
+        const a0 = (i / n) * 2 * Math.PI - Math.PI / 2, a1 = ((i + 1) / n) * 2 * Math.PI - Math.PI / 2, am = (a0 + a1) / 2;
+        const P = a => [100 + 96 * Math.cos(a), 100 + 96 * Math.sin(a)];
+        const [x0, y0] = P(a0), [x1, y1] = P(a1);
+        return `<path d="M100 100 L${x0.toFixed(1)} ${y0.toFixed(1)} A96 96 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}Z" fill="${perfil(pid).cor}" stroke="#17080d" stroke-width="2"/>
+          <text x="${(100 + 58 * Math.cos(am)).toFixed(1)}" y="${(100 + 58 * Math.sin(am)).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" font-family="Anton,Impact,sans-serif" font-size="${n > 3 ? 15 : 19}" fill="#1a0a10">${esc(nome(pid))}</text>`;
+      }).join('');
+    abre(`<div class="box"><h3>Sorteio da noite</h3><p>Quem está participando? Cada um entra com a lista "Quero ver", sem o que alguém daqui já viu.</p>
+      <div class="lin">${perfis.map(p => `<button class="chip" data-r="${esc(p.id)}" aria-pressed="${part.includes(p.id)}">${esc(p.nome)} (${part.includes(p.id) ? lista(p.id).length : '–'})</button>`).join('')}</div>
+      ${n ? `<div class="roda"><div class="seta"></div><svg id="rodaSvg" viewBox="0 0 200 200" style="transform:rotate(${roda}deg)">${fatias}<circle cx="100" cy="100" r="16" fill="#17080d"/></svg></div>
+      <div id="resultado"></div>
+      <div class="lin"><button class="forte" id="bGirar">Girar a roleta</button><button id="fRol">Fechar</button></div>`
+      : `<p class="nada">Ninguém escolhido tem títulos em "Quero ver" ainda. Arraste alguns cartazes para a direita primeiro.</p><div class="lin"><button id="fRol">Fechar</button></div>`}</div>`);
+    $('fRol').onclick = fecha;
+    $('sheet').querySelectorAll('[data-r]').forEach(b => b.onclick = () => {
+      const id = b.dataset.r; part = part.includes(id) ? part.filter(x => x !== id) : part.concat(id); desenha();
+    });
+    const g = $('bGirar'); if (!g) return;
+    g.onclick = () => {
+      g.disabled = true;
+      const i = Math.floor(Math.random() * n), pid = comLista[i], centro = (i + .5) * 360 / n;
+      roda = roda - (roda % 360) + 360 * 5 + (360 - centro);
+      const svg = $('rodaSvg'); svg.style.transform = `rotate(${roda}deg)`;
+      let feito = false;
+      const mostra1 = () => {
+        if (feito || !$('resultado')) return; feito = true;
+        const opcoes = lista(pid); const r = opcoes[Math.floor(Math.random() * opcoes.length)];
+        const x = deRow(r);
+        $('resultado').innerHTML = `<p style="margin:0;color:var(--ink);font-weight:800;font-size:19px">Vez de ${esc(nome(pid))}!</p>
+          <button class="ganhou" id="vencedor" style="width:100%"><span class="th">${capaHTML(x, 'w154')}</span><span><h3 style="font:400 26px/1.05 var(--disp)">${esc(x.titulo)}</h3><p style="margin:4px 0 0;color:var(--mut)">${[x.ano, tipo(x)].filter(Boolean).map(esc).join(' · ')} · toque para ver a ficha</p></span></button>
+          ${opcoes.length > 1 ? '<div class="lin" style="margin-bottom:10px"><button id="outroTit">Outro título de ' + esc(nome(pid)) + '</button></div>' : ''}`;
+        $('vencedor').onclick = () => abreFicha(x);
+        const o = $('outroTit'); if (o) o.onclick = () => { feito = false; mostra1(); };
+        g.disabled = false; g.textContent = 'Girar de novo';
+      };
+      svg.addEventListener('transitionend', mostra1, { once: true });
+      setTimeout(mostra1, matchMedia('(prefers-reduced-motion: reduce)').matches ? 50 : 4500);
+    };
+  };
+  desenha();
+}
+$('bRoleta').onclick = abreRoleta;
 
 // ---------- Importar do IMDb (arquivo CSV exportado das notas ou da watchlist)
 function lerCSV(txt) {
