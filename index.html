@@ -129,6 +129,11 @@ h1,h2,h3{margin:0;font-weight:400;line-height:1.05}
 .pill{display:inline-flex;align-items:center;gap:5px;padding:2px 9px 2px 3px;border-radius:99px;background:rgba(0,0,0,.5);color:#fff;font:700 13px/1.5 Figtree,sans-serif;-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 .mk{display:inline-grid;place-items:center;flex:none;height:18px;min-width:18px;border-radius:4px;font:900 10px/1 Figtree,sans-serif;letter-spacing:-.2px}
 svg.mk{width:18px;height:18px}
+.pill svg.mk{position:static;inset:auto;width:18px;height:18px}
+.rever{display:inline-flex;align-items:center;gap:8px;min-height:46px;margin:14px auto 0;padding:0 18px;border-radius:99px;border:1px solid var(--line);font-weight:700;color:var(--mut)}
+.rever[aria-pressed=true]{background:var(--quero);border-color:var(--quero);color:#fff}
+.box .dica{font-size:13px;margin:8px 0 0}
+.rv{display:inline-block;margin-left:10px;font-size:13px;letter-spacing:0;color:var(--quero);font-weight:700}
 .mk.imdb{background:#f5c518;color:#000;padding:0 4px}.mk.meta{background:#66cc33;color:#000}
 .badge{display:inline-block;margin:0 0 10px;padding:4px 10px;border-radius:99px;background:var(--quero);color:#fff;font-size:14px;font-weight:700}
 .badge.por{background:rgba(0,0,0,.55);color:var(--star);font-weight:600}
@@ -223,6 +228,9 @@ svg.mk{width:18px;height:18px}
 <section class="view casa" id="v-casa" hidden>
   <div class="pad">
     <div class="gente" id="gente"></div>
+    <h3 class="t">Pra rever juntos</h3>
+    <p class="sub">O que todo mundo já viu e veria de novo.</p>
+    <div id="rever"></div>
     <button class="forte" id="bRoleta" style="width:100%;margin:8px 0 4px">Sortear o filme da noite</button>
     <h3 class="t">Pra ver juntos</h3>
     <p class="sub">Títulos que mais de uma pessoa quer ver.</p>

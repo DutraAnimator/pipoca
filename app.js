@@ -76,6 +76,8 @@ function bancoSupabase() {
     async lerConfig(ch) { const d = ok(await sb.from('config').select('valor').eq('chave', ch).maybeSingle()); return d ? d.valor : null; },
     async gravarConfig(ch, v) { ok(await sb.from('config').upsert({ chave: ch, valor: v })); },
     async proximos() { const d = ok(await sb.from('config').select('chave,valor').like('chave', 'proximo:%')); return Object.fromEntries(d.map(r => [r.chave.slice(8), r.valor])); },
+    async rever() { const d = ok(await sb.from('config').select('chave,valor').like('chave', 'rever:%')); return Object.fromEntries(d.map(r => [r.chave.slice(6), new Set(lista(r.valor))])); },
+    async gravarRever(pid, set) { ok(await sb.from('config').upsert({ chave: 'rever:' + pid, valor: JSON.stringify([...set]) })); },
     ouvir(cb) { sb.channel('casa').on('postgres_changes', { event: '*', schema: 'public', table: 'marcacoes' }, cb).subscribe(); }
   };
 }
@@ -94,10 +96,13 @@ function bancoDemo() {
     async gravarVarios(rows) { for (const row of rows) { db.marc = db.marc.filter(r => !igual(r, row.perfil, row.midia, row.tmdb_id)); db.marc.push({ ...row }); } salva(); },
     async apagar(p, m, id) { db.marc = db.marc.filter(r => !igual(r, p, m, id)); salva(); },
     async lerConfig() { return 'demo'; }, async gravarConfig() {}, ouvir() {},
-    async proximos() { return db.proximos || {}; }
+    async proximos() { return db.proximos || {}; },
+    async rever() { return Object.fromEntries(Object.entries(db.rever || {}).map(([k, v]) => [k, new Set(v)])); },
+    async gravarRever(pid, set) { db.rever = db.rever || {}; db.rever[pid] = [...set]; salva(); }
   };
 }
 const B = DEMO ? bancoDemo() : bancoSupabase();
+function lista(txt) { try { const v = JSON.parse(txt || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
 
 // ---------- TMDB
 let TOKEN = null;
@@ -154,7 +159,12 @@ let perfis = [], eu = LS.get('pipoca.eu', null), filtro = LS.get('pipoca.filtro'
 if (!PRED[filtro]) filtro = 'tudo';
 let genero = LS.get('pipoca.genero', ''); if (!GENERO[genero]) genero = '';
 let proximos = {};
+let rever = {};
 const marc = new Map();
+// Veria de novo: só vale para o que a pessoa marcou como visto
+const reveria = (pid, k) => !!rever[pid]?.has(k) && marc.get(pid + '|' + k)?.status === 'visto';
+const kx = x => x.midia + '|' + x.id;
+const kr = r => r.midia + '|' + r.tmdb_id;
 const minha = x => marc.get(eu + '|' + x.midia + '|' + x.id);
 const perfil = id => perfis.find(p => p.id === id) || { id, nome: '?', cor: '#888' };
 const nome = id => perfil(id).nome;
@@ -195,8 +205,8 @@ function fontesDoFiltro() {
 }
 const grupo = () => [eu, ...junto.filter(id => id !== eu && perfis.some(p => p.id === id))];
 const mk = (pid, x) => marc.get(pid + '|' + x.midia + '|' + x.id);
-const peso = r => r.status === 'quero' ? 1 : r.status === 'fora' ? -1 : r.nota ? r.nota - 3 : .3;
-const positivo = r => !!r && (r.status === 'quero' || (r.status === 'visto' && (r.nota || 0) >= 4));
+const peso = r => (r.status === 'quero' ? 1 : r.status === 'fora' ? -1 : r.nota ? r.nota - 3 : .3) + (reveria(r.perfil, kr(r)) ? 1.5 : 0);
+const positivo = r => !!r && (r.status === 'quero' || (r.status === 'visto' && ((r.nota || 0) >= 4 || reveria(r.perfil, kr(r)))));
 const negativo = r => !!r && (r.status === 'fora' || (r.status === 'visto' && !!r.nota && r.nota <= 2));
 function perfilGosto(pid) {
   const g = {}, d = {}, l = {}; let n = 0;
@@ -251,7 +261,8 @@ function reiniciaFila() {
   });
   const recs = favs.map(r => {
     const quem = r.perfil === eu ? 'você' : nome(r.perfil);
-    const por = r.status === 'quero' ? (r.perfil === eu ? 'Parecido com ' + r.titulo : nome(r.perfil) + ' quer ver algo assim') : `Porque ${quem} deu ${r.nota} para ${r.titulo}`;
+    const por = r.status === 'quero' ? (r.perfil === eu ? 'Parecido com ' + r.titulo : nome(r.perfil) + ' quer ver algo assim')
+      : reveria(r.perfil, kr(r)) ? `Porque ${quem} veria ${r.titulo} de novo` : `Porque ${quem} deu ${r.nota} para ${r.titulo}`;
     return { path: `/${r.midia}/${r.tmdb_id}/recommendations`, midia: r.midia, params: {}, page: 1, max: 2, fim: false, por, bonus: 1 + Math.max(0, peso(r) - 1) * .5 };
   });
   fontes = [];
@@ -442,6 +453,7 @@ function agir(x, acao, anim = true) {
       const row = { perfil: eu, midia: x.midia, tmdb_id: x.id, status: acao, nota: acao === 'visto' ? (prev?.nota ?? null) : null, titulo: x.titulo, poster: x.poster, ano: x.ano, generos: x.generos, lingua: x.lingua || null, atualizado: new Date().toISOString() };
       marc.set(kRow(row), row);
       B.gravar(row).catch(falhou);
+      if (acao !== 'visto' && rever[eu]?.has(k)) mudaRever(x, false);
     }
     assinatura = '';
     desenhaDeck();
@@ -490,7 +502,7 @@ const linhaCasa = x => {
   if (!quem.length) return 'Ninguém da casa marcou este título ainda.';
   const notas = quem.map(([, v]) => v.nota).filter(Boolean);
   const media = notas.length ? ' · média da casa ' + (notas.reduce((a, b) => a + b, 0) / notas.length).toFixed(1).replace('.', ',') : '';
-  return esc(quem.map(([p, v]) => nome(p) + ' ' + (v.status === 'quero' ? 'quer ver' : v.status === 'visto' ? (v.nota ? 'deu ' + v.nota : 'já viu') : 'não tem interesse')).join(' · ') + media);
+  return esc(quem.map(([p, v]) => nome(p) + ' ' + (v.status === 'quero' ? 'quer ver' : v.status === 'visto' ? (v.nota ? 'deu ' + v.nota : 'já viu') + (reveria(p, kx(x)) ? ' e veria de novo' : '') : 'não tem interesse')).join(' · ') + media);
 };
 function abreFicha(x) {
   const meu = minha(x);
@@ -505,7 +517,7 @@ function abreFicha(x) {
       <a class="trailer" id="fTrailer" href="${yt}" target="_blank" rel="noopener"><svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg>Ver trailer no YouTube</a>
       <div class="acoes"><button class="v" data-a="visto" aria-pressed="${meu?.status === 'visto'}">Já vi</button><button class="q" data-a="quero" aria-pressed="${meu?.status === 'quero'}">Quero ver</button><button class="f" data-a="fora" aria-pressed="${meu?.status === 'fora'}">Sem interesse</button></div>
       ${meu?.status === 'quero' ? `<p style="margin:10px 0 0;text-align:center"><button class="chip" id="meuProx" aria-pressed="${proximos[eu] === x.midia + '|' + x.id}" style="${proximos[eu] === x.midia + '|' + x.id ? '' : 'color:var(--star)'}">${proximos[eu] === x.midia + '|' + x.id ? '⭐ É o seu próximo na TV' : '⭐ Meu próximo'}</button></p>` : ''}
-      ${meu?.status === 'visto' ? `<p style="margin:10px 0 0;text-align:center"><button class="chip" id="mudaNota" style="color:var(--star)">${meu.nota ? 'Sua nota: ' + meu.nota + ' de 5. Mudar' : 'Dar uma nota'}</button></p>` : ''}
+      ${meu?.status === 'visto' ? `<p style="margin:10px 0 0;text-align:center"><button class="chip" id="mudaNota" style="color:var(--star)">${meu.nota ? 'Sua nota: ' + meu.nota + ' de 5' + (reveria(eu, kx(x)) ? ' · veria de novo' : '') + '. Mudar' : reveria(eu, kx(x)) ? 'Veria de novo. Dar uma nota' : 'Dar uma nota'}</button></p>` : ''}
       <p class="nacasa">${linhaCasa(x)}</p>
     </div>`);
   $('fx').onclick = fecha;
@@ -558,17 +570,33 @@ async function carregaDetalhes(x) {
     if (chave(x) === k && $('fSin') && !x.sinopse) $('fSin').textContent = 'Não consegui carregar os detalhes agora.';
   }
 }
+async function mudaRever(x, quer) {
+  const k = kx(x), antes = new Set(rever[eu] || []);
+  const novo = new Set(antes); quer ? novo.add(k) : novo.delete(k);
+  rever[eu] = novo;
+  try { await B.gravarRever(eu, novo); }
+  catch (e) { rever[eu] = antes; toast('Não consegui salvar agora. Tente de novo.'); }
+  if (aba !== 'descobrir') desenhaAba();
+}
+const ICO_REVER = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16"/><path d="M3 21v-5h5"/></svg>';
 function abreNota(x) {
   const atual = minha(x)?.nota || 0;
   abre(`<div class="box"><h3>${esc(x.titulo)}</h3><p>Que nota você dá, ${esc(nome(eu))}?</p>
     <div class="estrelas" id="estr">${[1, 2, 3, 4, 5].map(n => `<button data-n="${n}" class="${n <= atual ? 'on' : ''}" aria-label="${n} de 5"><svg width="40" height="40" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.9 6 6.6.8-4.9 4.6 1.3 6.6L12 17.2l-5.9 3.3 1.3-6.6L2.5 9.3l6.6-.8z"/></svg></button>`).join('')}</div>
-    <div class="lin"><button id="semNota">Sem nota</button></div></div>`);
+    <button class="rever" id="bRever" aria-pressed="${!!rever[eu]?.has(kx(x))}">${ICO_REVER}<span>Veria de novo</span></button>
+    <p class="dica">Quando todo mundo da casa marcar o mesmo, ele vai para "Pra rever juntos".</p>
+    <div class="lin"><button id="semNota">${atual ? 'Pronto' : 'Sem nota'}</button></div></div>`);
   $('estr').querySelectorAll('button').forEach(b => b.onclick = () => {
     const n = +b.dataset.n, row = minha(x);
     if (row) { row.nota = n; row.atualizado = new Date().toISOString(); B.gravar({ ...row }).catch(falhou); }
     $('estr').querySelectorAll('button').forEach(o => o.classList.toggle('on', +o.dataset.n <= n));
-    setTimeout(() => { fecha(); desenhaAba(); }, 220);
+    $('semNota').textContent = 'Pronto';
   });
+  $('bRever').onclick = () => {
+    const quer = $('bRever').getAttribute('aria-pressed') !== 'true';
+    $('bRever').setAttribute('aria-pressed', String(quer));
+    mudaRever(x, quer);
+  };
   $('semNota').onclick = () => { fecha(); desenhaAba(); };
 }
 function abrePerfis() {
@@ -698,7 +726,7 @@ $('resBusca').addEventListener('keydown', e => { if (e.key === 'Enter' && e.targ
 // ---------- Para você: porque gostou de X, do mesmo diretor, com o mesmo ator, história parecida
 let pvCache = null, pvPromessa = null;
 const PV_TTL = 12 * 3600e3;
-const forcaSemente = r => r.status === 'visto' ? (r.nota || 0) : r.status === 'quero' ? 3 : 0;
+const forcaSemente = r => r.status === 'visto' ? (r.nota || 0) + (reveria(r.perfil, kr(r)) ? 2 : 0) : r.status === 'quero' ? 3 : 0;
 function sementes() {
   return [...marc.values()].filter(r => r.perfil === eu && forcaSemente(r) >= 3)
     .sort((a, b) => forcaSemente(b) - forcaSemente(a) || String(b.atualizado).localeCompare(String(a.atualizado)))
@@ -727,7 +755,7 @@ async function montaParaVoce(forcar) {
     // 1. Porque gostou de X
     for (const { r } of det.slice(0, 2)) await tenta(async () => {
       const j = await tmdb(`/${r.midia}/${r.tmdb_id}/recommendations`);
-      fileiras.push({ titulo: r.status === 'quero' ? 'Parecidos com ' + r.titulo : 'Porque você gostou de ' + r.titulo, sub: '', itens: (j.results || []).map(z => norm(z, z.media_type || r.midia)).filter(temCapa) });
+      fileiras.push({ titulo: r.status === 'quero' ? 'Parecidos com ' + r.titulo : reveria(eu, kr(r)) ? 'Porque você veria ' + r.titulo + ' de novo' : 'Porque você gostou de ' + r.titulo, sub: '', itens: (j.results || []).map(z => norm(z, z.media_type || r.midia)).filter(temCapa) });
     });
     // 2. Do mesmo diretor (ou criador, nas séries)
     const dirs = new Map();
@@ -809,6 +837,12 @@ $('paraVoce').addEventListener('click', e => {
   if (x) abreFicha({ ...x });
 });
 
+// a lista de "veria de novo" dos outros chega quando o app volta para a tela
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || !eu) return;
+  try { const [r, p] = await Promise.all([B.rever(), B.proximos()]); rever = r; proximos = p; if (aba === 'casa' || aba === 'lista') desenhaAba(); } catch (e) {}
+});
+
 // ---------- Títulos já marcados: passam para o inglês uma vez (vale para a casa toda)
 async function titulosEmIngles() {
   if (DEMO || titulosEmIngles.rodando) return;
@@ -841,7 +875,7 @@ function desenhaLista() {
   const meus = [...marc.values()].filter(r => r.perfil === eu);
   $('seg').innerHTML = SEGS.map(([k, t]) => `<button data-s="${k}" aria-pressed="${seg === k}">${t} (${meus.filter(r => r.status === k).length})</button>`).join('');
   const it = meus.filter(r => r.status === seg).sort((a, b) => String(b.atualizado).localeCompare(String(a.atualizado)));
-  $('lista').innerHTML = it.length ? it.map(r => linhaItem(r, seg === 'quero' && proximos[eu] === r.midia + '|' + r.tmdb_id ? '<p class="stars" style="letter-spacing:0">⭐ Seu próximo na TV</p>' : seg === 'visto' ? `<p class="stars">${r.nota ? estrelas(r.nota) : '<span style="color:var(--mut);letter-spacing:0">Sem nota ainda</span>'}</p>` : '')).join('')
+  $('lista').innerHTML = it.length ? it.map(r => linhaItem(r, seg === 'quero' && proximos[eu] === r.midia + '|' + r.tmdb_id ? '<p class="stars" style="letter-spacing:0">⭐ Seu próximo na TV</p>' : seg === 'visto' ? `<p class="stars">${r.nota ? estrelas(r.nota) : '<span style="color:var(--mut);letter-spacing:0">Sem nota ainda</span>'}${reveria(eu, kr(r)) ? '<span class="rv">↻ veria de novo</span>' : ''}</p>` : '')).join('')
     : `<p class="nada">${seg === 'quero' ? 'Arraste um cartaz para a direita para guardar aqui.' : seg === 'visto' ? 'Arraste para a esquerda o que você já viu e dê sua nota.' : 'O que for para a lixeira aparece aqui, caso mude de ideia.'}</p>`;
 }
 $('seg').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (!b) return; seg = b.dataset.s; desenhaLista(); });
@@ -857,6 +891,13 @@ function desenhaCasa() {
   }).join('');
   const grupos = new Map();
   for (const r of rows) { const k = r.midia + '|' + r.tmdb_id; if (!grupos.has(k)) grupos.set(k, []); grupos.get(k).push(r); }
+  // Pra rever juntos: o que todo mundo da casa viu e veria de novo
+  const todos = perfis.length >= 2 && perfis.length;
+  const rv = !todos ? [] : [...grupos.entries()].filter(([k]) => perfis.every(p => reveria(p.id, k)))
+    .map(([k, g]) => [g, g.reduce((s, r) => s + (r.nota || 0), 0) / g.length])
+    .sort((a, b) => b[1] - a[1]);
+  $('rever').innerHTML = rv.length ? rv.map(([g]) => linhaItem(g[0], `<span class="avs">${g.map(r => av(r.perfil)).join('')}</span>`)).join('')
+    : `<p class="nada">Quando ${perfis.length === 3 ? 'os 3' : 'todos'} marcarem ↻ Veria de novo no mesmo filme ou série, ele aparece aqui.</p>`;
   const jt = [...grupos.values()].map(g => [g, g.filter(r => r.status === 'quero')]).filter(([, q]) => q.length >= 2).sort((a, b) => b[1].length - a[1].length);
   $('juntos').innerHTML = jt.length ? jt.map(([, q]) => linhaItem(q[0], `<span class="avs">${q.map(r => av(r.perfil)).join('')}</span>`)).join('')
     : '<p class="nada">Quando duas pessoas quiserem o mesmo título, ele aparece aqui.</p>';
@@ -1011,6 +1052,7 @@ async function iniciar() {
     MDB = DEMO ? 'demo' : await B.lerConfig('mdblist_key').catch(() => null);
     perfis = await B.perfis();
     proximos = await B.proximos().catch(() => ({}));
+    rever = await B.rever().catch(() => ({}));
     marc.clear();
     (await B.marcacoes()).forEach(r => marc.set(kRow(r), r));
     if (!ouvindo) {
