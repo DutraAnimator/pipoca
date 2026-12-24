@@ -15,7 +15,9 @@ const LS = {
 const IMG = 'https://image.tmdb.org/t/p/';
 const img = (path, size) => (typeof path === 'string' && /^\/[\w.-]+$/.test(path)) ? IMG + size + path : null;
 
-const GEN = { 28: 'Ação', 12: 'Aventura', 16: 'Animação', 35: 'Comédia', 80: 'Crime', 99: 'Documentário', 18: 'Drama', 10751: 'Família', 14: 'Fantasia', 36: 'História', 27: 'Terror', 10402: 'Música', 9648: 'Mistério', 10749: 'Romance', 878: 'Ficção científica', 10770: 'Filme de TV', 53: 'Suspense', 10752: 'Guerra', 37: 'Faroeste', 10759: 'Ação e aventura', 10762: 'Infantil', 10763: 'Notícias', 10764: 'Reality', 10765: 'Ficção e fantasia', 10766: 'Novela', 10767: 'Talk show', 10768: 'Guerra e política' };
+// Dados dos filmes em inglês (TMDB en-US, o inglês mais completo); botões e menus seguem em português
+const LINGUA = 'en-US';
+const GEN = { 28: 'Action', 12: 'Adventure', 16: 'Animation', 35: 'Comedy', 80: 'Crime', 99: 'Documentary', 18: 'Drama', 10751: 'Family', 14: 'Fantasy', 36: 'History', 27: 'Horror', 10402: 'Music', 9648: 'Mystery', 10749: 'Romance', 878: 'Science Fiction', 10770: 'TV Movie', 53: 'Thriller', 10752: 'War', 37: 'Western', 10759: 'Action & Adventure', 10762: 'Kids', 10763: 'News', 10764: 'Reality', 10765: 'Sci-Fi & Fantasy', 10766: 'Soap', 10767: 'Talk', 10768: 'War & Politics' };
 const SEMTV = [10763, 10764, 10766, 10767];
 const GENEROS = [
   ['', 'Todos os gêneros', null, null], ['acao', 'Ação', '28', '10759'], ['comedia', 'Comédia', '35', '35'],
@@ -31,8 +33,8 @@ const FILTROS = [['tudo', 'Tudo'], ['filme', 'Filmes'], ['serie', 'Séries'], ['
 const DISC = (m, extra) => ({ path: '/discover/' + m, midia: m, params: { sort_by: 'popularity.desc', 'vote_count.gte': m === 'movie' ? 100 : 50, include_adult: false, ...extra } });
 const SEM = SEMTV.join(',');
 const FONTES = {
-  tudo: [{ path: '/trending/all/week' }, { path: '/movie/now_playing', midia: 'movie' }, DISC('movie'), DISC('tv', { without_genres: SEM }), DISC('movie', { sort_by: 'vote_count.desc' }), DISC('tv', { sort_by: 'vote_count.desc', without_genres: SEM })],
-  filme: [{ path: '/trending/movie/week', midia: 'movie' }, { path: '/movie/now_playing', midia: 'movie' }, DISC('movie', { without_genres: '16,99' }), DISC('movie', { sort_by: 'vote_count.desc', without_genres: '16,99' })],
+  tudo: [{ path: '/trending/all/week' }, { path: '/movie/now_playing', midia: 'movie', params: { region: 'GB' } }, DISC('movie'), DISC('tv', { without_genres: SEM }), DISC('movie', { sort_by: 'vote_count.desc' }), DISC('tv', { sort_by: 'vote_count.desc', without_genres: SEM })],
+  filme: [{ path: '/trending/movie/week', midia: 'movie' }, { path: '/movie/now_playing', midia: 'movie', params: { region: 'GB' } }, DISC('movie', { without_genres: '16,99' }), DISC('movie', { sort_by: 'vote_count.desc', without_genres: '16,99' })],
   serie: [{ path: '/trending/tv/week', midia: 'tv' }, DISC('tv', { without_genres: '16,99,' + SEM }), DISC('tv', { sort_by: 'vote_count.desc', without_genres: '16,99,' + SEM })],
   animacao: [DISC('movie', { with_genres: '16' }), DISC('movie', { with_genres: '16', sort_by: 'vote_count.desc' }), DISC('tv', { with_genres: '16', sort_by: 'vote_count.desc' })],
   anime: [DISC('tv', { with_genres: '16', with_original_language: 'ja' }), DISC('tv', { with_genres: '16', with_original_language: 'ja', sort_by: 'vote_count.desc' }), DISC('movie', { with_genres: '16', with_original_language: 'ja', sort_by: 'vote_count.desc' })],
@@ -101,7 +103,7 @@ const B = DEMO ? bancoDemo() : bancoSupabase();
 let TOKEN = null;
 async function tmdb(path, params = {}) {
   if (DEMO) return tmdbDemo(path, params);
-  const q = new URLSearchParams({ language: 'pt-BR', ...params });
+  const q = new URLSearchParams({ language: LINGUA, ...params });
   const h = { accept: 'application/json' };
   if (TOKEN.length > 40) h.Authorization = 'Bearer ' + TOKEN; else q.set('api_key', TOKEN);
   const r = await fetch('https://api.themoviedb.org/3' + path + '?' + q, { headers: h });
@@ -264,6 +266,7 @@ function reiniciaFila() {
   }
   casa.sort((a, b) => b._p - a._p);
   fila.push(...casa.slice(0, 15));
+  fila.push(...daParaVoce(ctx));
   assinatura = '';
   desenhaDeck();
   encher();
@@ -527,7 +530,7 @@ function abreFicha(x) {
 async function carregaDetalhes(x) {
   const k = chave(x);
   try {
-    const d = await tmdb(`/${x.midia}/${x.id}`, { append_to_response: 'credits,videos', include_video_language: 'pt,en,null' });
+    const d = await tmdb(`/${x.midia}/${x.id}`, { append_to_response: 'credits,videos', include_video_language: 'en,null' });
     if ($('fundo').hidden || !$('fSin')) return;
     const n = norm(d, x.midia);
     if (!x.fundo && n.fundo) { x.fundo = n.fundo; $('fCapa').firstElementChild.outerHTML = capaHTML(x, 'w500', true); }
@@ -536,8 +539,7 @@ async function carregaDetalhes(x) {
     $('fMeta').innerHTML = [x.ano, duracao(d), tipo(x), nota10(x.nota)].filter(Boolean).map(esc).join(' · ');
     $('fOrig').textContent = x.orig && x.orig !== x.titulo ? 'Título original: ' + x.orig : '';
     $('fTags').innerHTML = (d.genres || []).map(g => `<span>${esc(g.name)}</span>`).join('');
-    let sin = d.overview;
-    if (!sin) { try { sin = (await tmdb(`/${x.midia}/${x.id}`, { language: 'en-US' })).overview; } catch (_) {} }
+    const sin = d.overview;
     if (!$('fSin')) return;
     $('fSin').textContent = sin || 'Sem sinopse no TMDB.';
     x.sinopse = sin || '';
@@ -547,10 +549,10 @@ async function carregaDetalhes(x) {
       + (elenco.length ? `<h4>${tem(x, 16) ? 'Vozes' : 'Elenco'}</h4><div class="elenco">${elenco.map(c => {
         const f = img(c.profile_path, 'w185');
         const ini = esc(String(c.name || '').split(' ').map(s => s[0]).slice(0, 2).join(''));
-        return `<a href="https://www.themoviedb.org/person/${+c.id}?language=pt-BR" target="_blank" rel="noopener"><span class="ft">${f ? `<img src="${f}" alt="" loading="lazy">` : ini}</span>${esc(c.name)}<small>${esc(c.character || '')}</small></a>`;
+        return `<a href="https://www.themoviedb.org/person/${+c.id}" target="_blank" rel="noopener"><span class="ft">${f ? `<img src="${f}" alt="" loading="lazy">` : ini}</span>${esc(c.name)}<small>${esc(c.character || '')}</small></a>`;
       }).join('')}</div>` : '');
     const vids = (d.videos?.results || []).filter(v => v.site === 'YouTube' && /^[\w-]{6,20}$/.test(v.key) && (v.type === 'Trailer' || v.type === 'Teaser'));
-    vids.sort((a, b) => (a.iso_639_1 === 'pt' ? 0 : 1) - (b.iso_639_1 === 'pt' ? 0 : 1) || (a.type === 'Trailer' ? 0 : 1) - (b.type === 'Trailer' ? 0 : 1));
+    vids.sort((a, b) => (a.iso_639_1 === 'en' ? 0 : 1) - (b.iso_639_1 === 'en' ? 0 : 1) || (a.type === 'Trailer' ? 0 : 1) - (b.type === 'Trailer' ? 0 : 1));
     if (vids[0] && $('fTrailer')) $('fTrailer').href = 'https://www.youtube.com/watch?v=' + vids[0].key;
   } catch (e) {
     if (chave(x) === k && $('fSin') && !x.sinopse) $('fSin').textContent = 'Não consegui carregar os detalhes agora.';
@@ -613,7 +615,7 @@ function abrePerfis() {
   const s = $('bSair'); if (s) s.onclick = async () => { fecha(); await B.sair(); location.reload(); };
 }
 $('quem').onclick = abrePerfis;
-function trocaPerfil(id) { eu = id; LS.set('pipoca.eu', id); junto = junto.filter(x => x !== id); LS.set('pipoca.junto', junto); hist = []; desenhaQuem(); reiniciaFila(); desenhaAba(); }
+function trocaPerfil(id) { eu = id; LS.set('pipoca.eu', id); junto = junto.filter(x => x !== id); LS.set('pipoca.junto', junto); hist = []; desenhaQuem(); reiniciaFila(); desenhaAba(); ligaParaVoce(); }
 function desenhaQuem() { const p = perfil(eu); $('quemAv').innerHTML = avDentro(p); $('quemAv').style.background = p.cor; $('quemNome').textContent = grupo().map(nome).join(' + '); }
 
 // ---------- Filtros e abas
@@ -628,7 +630,7 @@ $('generos').addEventListener('click', e => {
   const novo = b.dataset.g === genero ? '' : b.dataset.g;
   genero = novo; LS.set('pipoca.genero', genero); desenhaGeneros(); reiniciaFila();
 });
-const ABAS = ['descobrir', 'lista', 'casa'];
+const ABAS = ['descobrir', 'buscar', 'lista', 'casa'];
 function vaiPara(t) {
   aba = t;
   ABAS.forEach(a => { $('v-' + a).hidden = a !== t; $('t-' + a).setAttribute('aria-pressed', a === t); });
@@ -637,7 +639,199 @@ function vaiPara(t) {
   desenhaAba();
 }
 ABAS.forEach(a => $('t-' + a).onclick = () => vaiPara(a));
-function desenhaAba() { if (aba === 'descobrir') { assinatura = ''; desenhaDeck(); } else if (aba === 'lista') desenhaLista(); else desenhaCasa(); }
+function desenhaAba() { if (aba === 'descobrir') { assinatura = ''; desenhaDeck(); } else if (aba === 'buscar') desenhaBusca(); else if (aba === 'lista') desenhaLista(); else desenhaCasa(); }
+
+// ---------- Buscar: o filme que alguém sugeriu
+let buscaTexto = '', buscaRes = null, buscaVez = 0, buscaEstado = '';
+$('qBusca').addEventListener('input', () => { clearTimeout(busca.t); busca.t = setTimeout(busca, 380); });
+$('qBusca').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(busca.t); busca(); $('qBusca').blur(); } });
+async function busca() {
+  const q = $('qBusca').value.trim();
+  if (q === buscaTexto && (buscaRes || buscaEstado)) return;
+  buscaTexto = q; const vez = ++buscaVez;
+  if (q.length < 2) { buscaRes = null; buscaEstado = ''; desenhaBusca(); return; }
+  buscaEstado = 'buscando'; desenhaBusca();
+  try {
+    const j = await tmdb('/search/multi', { query: q, include_adult: false });
+    if (vez !== buscaVez) return;
+    const achados = [], vistos1 = new Set();
+    const poe = x => { if (x && x.titulo && !vistos1.has(chave(x))) { vistos1.add(chave(x)); achados.push(x); } };
+    for (const r of j.results || []) {
+      if (r.media_type === 'person') (r.known_for || []).forEach(k => poe(norm(k)));
+      else poe(norm(r));
+    }
+    buscaRes = achados.slice(0, 24); buscaEstado = '';
+  } catch (e) {
+    if (vez !== buscaVez) return;
+    buscaRes = null; buscaEstado = 'erro';
+  }
+  desenhaBusca();
+}
+const estadoMeu = r => !r ? '' : r.status === 'quero' ? 'Na sua lista' : r.status === 'visto' ? (r.nota ? 'Você deu ' + r.nota : 'Você já viu') : 'Sem interesse';
+const linhaBusca = x => {
+  const r = minha(x), sn = sinais(x);
+  return `<div class="row" data-b="${esc(chave(x))}" role="button" tabindex="0"><span class="th">${capaHTML(x, 'w154')}</span>
+    <span style="flex:1;min-width:0"><h3>${esc(x.titulo)}</h3><p>${[x.ano, tipo(x)].filter(Boolean).map(esc).join(' · ')}</p>
+    ${x.orig && x.orig !== x.titulo ? `<p style="font-size:13px">${esc(x.orig)}</p>` : ''}
+    ${sn.length ? `<p style="color:var(--quero);font-size:13px">${esc(sn.join(' · '))}</p>` : ''}</span>
+    ${r ? `<span class="add" aria-pressed="true">${esc(estadoMeu(r))}</span>` : `<button class="add" data-q="${esc(chave(x))}">+ Quero ver</button>`}</div>`;
+};
+function desenhaBusca() {
+  const res = $('resBusca'), pv = $('paraVoce'), procurando = buscaTexto.length >= 2;
+  if (!procurando) res.innerHTML = '';
+  else if (buscaEstado === 'buscando' && !buscaRes) res.innerHTML = '<p class="nada">Procurando…</p>';
+  else if (buscaEstado === 'erro') res.innerHTML = '<p class="nada">Não consegui buscar agora. Confira a internet.</p>';
+  else if (buscaRes && !buscaRes.length) res.innerHTML = `<p class="nada">Não achei nada com “${esc(buscaTexto)}”. Tente o nome em inglês ou o original.</p>`;
+  else if (buscaRes) res.innerHTML = buscaRes.map(linhaBusca).join('');
+  pv.hidden = procurando;
+  if (!procurando) desenhaParaVoce();
+}
+const achaBusca = k => (buscaRes || []).find(x => chave(x) === k);
+$('resBusca').addEventListener('click', e => {
+  const q = e.target.closest('[data-q]');
+  if (q) { const x = achaBusca(q.dataset.q); if (x) { agir(x, 'quero', false); toast(x.titulo + ' foi para a sua lista.'); } return; }
+  const b = e.target.closest('[data-b]'); if (!b) return;
+  const x = achaBusca(b.dataset.b); if (x) abreFicha(x);
+});
+$('resBusca').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-b]')) e.target.click(); });
+
+// ---------- Para você: porque gostou de X, do mesmo diretor, com o mesmo ator, história parecida
+let pvCache = null, pvPromessa = null;
+const PV_TTL = 12 * 3600e3;
+const forcaSemente = r => r.status === 'visto' ? (r.nota || 0) : r.status === 'quero' ? 3 : 0;
+function sementes() {
+  return [...marc.values()].filter(r => r.perfil === eu && forcaSemente(r) >= 3)
+    .sort((a, b) => forcaSemente(b) - forcaSemente(a) || String(b.atualizado).localeCompare(String(a.atualizado)))
+    .slice(0, 6);
+}
+const SEM_PROGRAMA = [10763, 10764, 10767];
+const temCapa = x => !!x && !!x.titulo && !!(x.poster || DEMO);
+const daPessoa = (lista, filtro1) => lista.filter(c => (c.media_type === 'movie' || c.media_type === 'tv') && filtro1(c))
+  .filter(c => !(c.genre_ids || []).some(g => SEM_PROGRAMA.includes(g)))
+  .sort((a, b) => (b.vote_count || 0) - (a.vote_count || 0)).map(c => norm(c)).filter(temCapa);
+async function montaParaVoce(forcar) {
+  const seeds = sementes();
+  const valido = c => c && c.eu === eu && c.lingua === LINGUA && Date.now() - c.t < PV_TTL && (c.fileiras.length || seeds.length <= (c.sementesN || 0));
+  if (!forcar && valido(pvCache)) return pvCache;
+  const salvo = LS.get('pipoca.pv.' + eu, null);
+  if (!forcar && valido(salvo)) { pvCache = salvo; return pvCache; }
+  if (pvPromessa) return pvPromessa;
+  pvPromessa = (async () => {
+    const det = [];
+    await Promise.all(seeds.map(async (r, i) => {
+      try { det.push({ i, r, d: await tmdb(`/${r.midia}/${r.tmdb_id}`, { append_to_response: 'credits,keywords' }) }); } catch (e) {}
+    }));
+    det.sort((a, b) => a.i - b.i);
+    const fileiras = [];
+    const tenta = async (fn) => { try { await fn(); } catch (e) {} };
+    // 1. Porque gostou de X
+    for (const { r } of det.slice(0, 2)) await tenta(async () => {
+      const j = await tmdb(`/${r.midia}/${r.tmdb_id}/recommendations`);
+      fileiras.push({ titulo: r.status === 'quero' ? 'Parecidos com ' + r.titulo : 'Porque você gostou de ' + r.titulo, sub: '', itens: (j.results || []).map(z => norm(z, z.media_type || r.midia)).filter(temCapa) });
+    });
+    // 2. Do mesmo diretor (ou criador, nas séries)
+    const dirs = new Map();
+    for (const { r, d } of det) {
+      const ds = r.midia === 'movie' ? (d.credits?.crew || []).filter(c => c.job === 'Director') : (d.created_by || []);
+      for (const c of ds.slice(0, 2)) { const o = dirs.get(c.id) || { id: c.id, nome: c.name, n: 0, de: r.titulo, ordem: dirs.size }; o.n++; dirs.set(c.id, o); }
+    }
+    const dir = [...dirs.values()].sort((a, b) => b.n - a.n || a.ordem - b.ordem)[0];
+    if (dir) await tenta(async () => {
+      const j = await tmdb(`/person/${dir.id}/combined_credits`);
+      fileiras.push({ titulo: 'Mais de ' + dir.nome, sub: (dir.n > 1 ? 'Dirigiu ' + dir.n + ' dos seus favoritos' : 'Quem dirigiu ' + dir.de), itens: daPessoa(j.crew || [], c => c.job === 'Director' || c.job === 'Creator') });
+    });
+    // 3. Com o mesmo ator (os que mais aparecem nos seus favoritos)
+    const atores = new Map();
+    for (const { r, d } of det) for (const [k, c] of (d.credits?.cast || []).slice(0, 5).entries()) {
+      const o = atores.get(c.id) || { id: c.id, nome: c.name, n: 0, de: r.titulo, ordem: atores.size + k }; o.n++; atores.set(c.id, o);
+    }
+    for (const a of [...atores.values()].sort((x, y) => y.n - x.n || x.ordem - y.ordem).slice(0, 2)) await tenta(async () => {
+      const j = await tmdb(`/person/${a.id}/combined_credits`);
+      fileiras.push({ titulo: 'Com ' + a.nome, sub: a.n > 1 ? 'Está em ' + a.n + ' dos seus favoritos' : 'De ' + a.de, itens: daPessoa(j.cast || [], c => !/\b(self|himself|herself|themselves)\b/i.test(c.character || '')) });
+    });
+    // 4. História parecida (palavras-chave do enredo no TMDB)
+    for (const { r, d } of det.slice(0, 2)) {
+      const kws = (d.keywords?.keywords || d.keywords?.results || []).slice(0, 5).map(k => k.id);
+      if (kws.length < 2) continue;
+      await tenta(async () => {
+        const j = await tmdb('/discover/' + r.midia, { with_keywords: kws.join('|'), sort_by: 'vote_count.desc', 'vote_count.gte': r.midia === 'movie' ? 80 : 40 });
+        fileiras.push({ titulo: 'História parecida com ' + r.titulo, sub: '', itens: (j.results || []).map(z => norm(z, z.media_type || r.midia)).filter(temCapa) });
+      });
+    }
+    // sem repetir títulos entre as fileiras, nem as próprias sementes
+    const usados = new Set(seeds.map(r => r.midia + '|' + r.tmdb_id));
+    for (const f of fileiras) f.itens = f.itens.filter(x => !usados.has(chave(x)) && (usados.add(chave(x)), true)).slice(0, 18);
+    const c = { eu, lingua: LINGUA, t: Date.now(), sementesN: seeds.length, fileiras: fileiras.filter(f => f.itens.length >= 3) };
+    pvCache = c; LS.set('pipoca.pv.' + eu, c);
+    return c;
+  })().finally(() => { pvPromessa = null; });
+  return pvPromessa;
+}
+// itens das fileiras que entram no baralho, com o motivo escrito no cartão
+function daParaVoce(ctx) {
+  if (!pvCache || pvCache.eu !== eu) return [];
+  const novos = [];
+  for (const f of pvCache.fileiras) for (const x0 of f.itens.slice(0, 5)) {
+    const x = { ...x0 };
+    if (vistos.has(chave(x)) || !passa(x) || !livre(x)) continue;
+    vistos.add(chave(x)); x._por = f.titulo; x._bonus = 1.5; x._p = pontua(x, ctx); novos.push(x);
+  }
+  return novos;
+}
+function ligaParaVoce(forcar) {
+  return montaParaVoce(forcar).then(() => {
+    const novos = daParaVoce(contexto());
+    if (novos.length) {
+      fila.push(...novos);
+      fila = fila.slice(0, 3).concat(fila.slice(3).sort((a, b) => (b._p || 0) - (a._p || 0)));
+      assinatura = ''; desenhaDeck();
+    }
+    if (aba === 'buscar') desenhaParaVoce();
+  }).catch(() => {});
+}
+function desenhaParaVoce() {
+  const pv = $('paraVoce');
+  if (!pvCache || pvCache.eu !== eu || (!pvCache.fileiras.length && sementes().length > (pvCache.sementesN || 0))) {
+    pv.innerHTML = '<h3 class="tpv">Para você</h3><p class="nada">Montando suas recomendações…</p>';
+    ligaParaVoce();
+    return;
+  }
+  const fil = pvCache.fileiras.map((f, i) => [f, i, f.itens.filter(x => !minha(x))]).filter(([, , it]) => it.length >= 3);
+  pv.innerHTML = '<h3 class="tpv">Para você</h3>' + (fil.length ? fil.map(([f, i, it]) => `<h4 class="fpv">${esc(f.titulo)}</h4>${f.sub ? `<p class="sub">${esc(f.sub)}</p>` : ''}
+    <div class="fil">${it.map(x => `<button class="pc" data-pv="${i}|${esc(chave(x))}"><span class="th">${capaHTML(x, 'w185')}</span><b>${esc(x.titulo)}</b><small>${[x.ano, tipo(x)].filter(Boolean).map(esc).join(' · ')}</small></button>`).join('')}</div>`).join('')
+    + `<p style="text-align:center;margin:14px 0 0"><button class="chip" id="pvAtualizar">Atualizar recomendações</button></p>`
+    : '<p class="nada">Dê nota 4 ou 5 ao que você já viu, ou marque "Quero ver", e as recomendações aparecem aqui.</p>');
+  const at = $('pvAtualizar'); if (at) at.onclick = () => { pvCache = null; LS.set('pipoca.pv.' + eu, null); pv.innerHTML = '<h3 class="tpv">Para você</h3><p class="nada">Montando suas recomendações…</p>'; ligaParaVoce(true); };
+}
+$('paraVoce').addEventListener('click', e => {
+  const b = e.target.closest('[data-pv]'); if (!b || !pvCache) return;
+  const [i, ...k] = b.dataset.pv.split('|'), x = (pvCache.fileiras[+i]?.itens || []).find(y => chave(y) === k.join('|'));
+  if (x) abreFicha({ ...x });
+});
+
+// ---------- Títulos já marcados: passam para o inglês uma vez (vale para a casa toda)
+async function titulosEmIngles() {
+  if (DEMO || titulosEmIngles.rodando) return;
+  titulosEmIngles.rodando = true;
+  try {
+    if ((await B.lerConfig('titulos_lingua')) === LINGUA) return;
+    const porTitulo = new Map();
+    for (const r of marc.values()) { const k = r.midia + '|' + r.tmdb_id; if (!porTitulo.has(k)) porTitulo.set(k, []); porTitulo.get(k).push(r); }
+    const novos = [], fila1 = [...porTitulo.keys()];
+    const um = async k => {
+      const [m, id] = k.split('|');
+      try {
+        const n = norm(await tmdb(`/${m}/${id}`), m);
+        if (!n || !n.titulo) return;
+        for (const r of porTitulo.get(k)) if (r.titulo !== n.titulo || (n.poster && r.poster !== n.poster)) novos.push({ ...r, titulo: n.titulo, poster: n.poster || r.poster });
+      } catch (e) { if (e.chave) throw e; }
+    };
+    await Promise.all([0, 1, 2, 3].map(async () => { while (fila1.length) await um(fila1.shift()); }));
+    if (novos.length) { await B.gravarVarios(novos); novos.forEach(r => marc.set(kRow(r), r)); }
+    await B.gravarConfig('titulos_lingua', LINGUA);
+    if (novos.length) desenhaAba();
+  } catch (e) {} finally { titulosEmIngles.rodando = false; }
+}
 
 // ---------- Minha lista
 const SEGS = [['quero', 'Quero ver'], ['visto', 'Já vi'], ['fora', 'Sem interesse']];
@@ -843,6 +1037,7 @@ function abreApp() {
   mostra('telaApp');
   $('avisoDemo').hidden = !DEMO;
   desenhaQuem(); desenhaFiltros(); desenhaGeneros(); vaiPara('descobrir'); reiniciaFila();
+  titulosEmIngles().finally(() => ligaParaVoce());
 }
 
 // ---------- Demonstração (sem chaves): alguns títulos de exemplo, sem cartazes
@@ -869,9 +1064,11 @@ async function tmdbDemo(path, params) {
   const det = path.match(/^\/(movie|tv)\/(\d+)$/);
   if (det) {
     const r = DEMO_ITENS.find(i => i.media_type === det[1] && i.id === +det[2]) || DEMO_ITENS[0];
-    return { ...r, genres: r.genre_ids.map(id => ({ id, name: GEN[id] || '' })), runtime: det[1] === 'movie' ? 128 : 0, number_of_seasons: det[1] === 'tv' ? 3 : 0, created_by: det[1] === 'tv' ? [{ name: 'Criação de exemplo' }] : [], credits: { cast: [{ id: 1, name: 'Atriz de Exemplo', character: 'Personagem' }, { id: 2, name: 'Ator de Exemplo', character: 'Outro papel' }], crew: [{ job: 'Director', name: 'Direção de exemplo' }] }, videos: { results: [] } };
+    return { ...r, genres: r.genre_ids.map(id => ({ id, name: GEN[id] || '' })), runtime: det[1] === 'movie' ? 128 : 0, number_of_seasons: det[1] === 'tv' ? 3 : 0, created_by: det[1] === 'tv' ? [{ name: 'Criação de exemplo' }] : [], credits: { cast: [{ id: 1, name: 'Atriz de Exemplo', character: 'Personagem' }, { id: 2, name: 'Ator de Exemplo', character: 'Outro papel' }], crew: [{ id: 3, job: 'Director', name: 'Direção de exemplo' }] }, keywords: { keywords: [{ id: 1 }, { id: 2 }, { id: 3 }] }, videos: { results: [] } };
   }
   if (path === '/configuration') return {};
+  if (path === '/search/multi') { const q = String(params.query || '').toLowerCase(); return { results: DEMO_ITENS.filter(i => (i.title || i.name || '').toLowerCase().includes(q)), total_pages: 1 }; }
+  if (path.startsWith('/person/')) return { cast: DEMO_ITENS.map(i => ({ ...i, character: 'Papel' })), crew: DEMO_ITENS.filter(i => i.media_type === 'movie').map(i => ({ ...i, job: 'Director' })) };
   if (path.startsWith('/find/')) { const r = DEMO_ITENS[hash(path) % DEMO_ITENS.length]; return r.media_type === 'movie' ? { movie_results: [r], tv_results: [] } : { movie_results: [], tv_results: [r] }; }
   if (+params.page > 1) return { results: [], total_pages: 1 };
   let it = DEMO_ITENS.slice();
