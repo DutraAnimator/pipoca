@@ -1,1 +1,47 @@
-!function(e,t){"use strict";var l=t.documentElement;function o(e){l.className=(" "+l.className+" ").replace(new RegExp(" "+e+" ","g")," ").replace(/^\s+|\s+$/g,"")}function p(t,l){var o=e.CSS;return Boolean(o&&"function"==typeof o.supports&&o.supports(t,l))}try{var n=t.createElement("div"),a=t.createElement("div");n.style.position="absolute",n.style.left="-9999px",n.style.top="-9999px",n.style.display="flex",n.style.flexDirection="column",n.style.rowGap="1px",a.style.height="1px",n.appendChild(a.cloneNode()),n.appendChild(a.cloneNode()),l.appendChild(n),3===n.scrollHeight&&o("no-flex-gap"),l.removeChild(n)}catch(e){o("no-flex-gap")}p("display","grid")&&o("no-css-grid"),p("font-size","clamp(1px, 2px, 3px)")&&o("no-css-math"),p("aspect-ratio","1 / 1")&&o("no-aspect-ratio"),(p("backdrop-filter","blur(1px)")||p("-webkit-backdrop-filter","blur(1px)"))&&o("no-backdrop-filter")}(window,document);
+(function detectLegacyFeatureSupport(window, document) {
+  "use strict";
+
+  var root = document.documentElement;
+
+  function removeClass(name) {
+    root.className = (" " + root.className + " ")
+      .replace(new RegExp(" " + name + " ", "g"), " ")
+      .replace(/^\s+|\s+$/g, "");
+  }
+
+  function supports(prop, value) {
+    var css = window.CSS;
+    return Boolean(css && typeof css.supports === "function" && css.supports(prop, value));
+  }
+
+  try {
+    var test = document.createElement("div");
+    var child = document.createElement("div");
+    test.style.position = "absolute";
+    test.style.left = "-9999px";
+    test.style.top = "-9999px";
+    test.style.display = "flex";
+    test.style.flexDirection = "column";
+    test.style.rowGap = "1px";
+    child.style.height = "1px";
+    test.appendChild(child.cloneNode());
+    test.appendChild(child.cloneNode());
+    root.appendChild(test);
+    if (test.scrollHeight === 3) {
+      removeClass("no-flex-gap");
+    }
+    root.removeChild(test);
+  } catch (error) {
+    removeClass("no-flex-gap");
+  }
+
+  if (supports("display", "grid")) removeClass("no-css-grid");
+  if (supports("font-size", "clamp(1px, 2px, 3px)")) removeClass("no-css-math");
+  if (supports("aspect-ratio", "1 / 1")) removeClass("no-aspect-ratio");
+  if (
+    supports("backdrop-filter", "blur(1px)") ||
+    supports("-webkit-backdrop-filter", "blur(1px)")
+  ) {
+    removeClass("no-backdrop-filter");
+  }
+})(window, document);

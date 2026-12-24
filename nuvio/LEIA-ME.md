@@ -1,8 +1,10 @@
 # Nuvio no navegador (cópia para uso da casa)
 
-Esta pasta é a versão publicada do **Nuvio TV** para LG webOS (release 1.8.1), sem modificações,
-hospedada aqui só para abrir no navegador do carro.
+Esta pasta é o **Nuvio TV** (versão web para Smart TVs) compilado a partir do código-fonte oficial,
+hospedado aqui para abrir no navegador do carro e do celular, junto com o Pipoca.
 
-- Código-fonte original: https://github.com/NuvioMedia/NuvioTVSmart (licença GPL-3.0, ver `LICENSE`)
-- Pacote de origem: `NuvioTV-webOS-1.8.1.ipk`, da página de releases do projeto
+- Código-fonte original: https://github.com/NuvioMedia/NuvioTVSmart, commit `8d4e8a0` (licença GPL-3.0, ver `LICENSE`)
+- Configuração dos servidores do Nuvio (`nuvio.env.js`): a mesma da versão oficial publicada 1.8.1 (pacote webOS)
+- Única mudança no código: `pipoca-abrir-titulo.patch`. No navegador, um endereço como
+  `?abrir=nuvio://detail/movie/tt0133093` abre direto a tela do título (é assim que o Pipoca chama o Nuvio).
 - Não é um app oficial hospedado pelo Nuvio; todo o crédito é dos autores do projeto.

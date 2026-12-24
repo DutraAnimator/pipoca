@@ -1,0 +1,40 @@
+diff --git a/js/app.js b/js/app.js
+index 96d7d11..f3c7c8a 100644
+--- a/js/app.js
++++ b/js/app.js
+@@ -853,6 +853,27 @@ function setupProviderCredentialForegroundLifecycle() {
+   window.addEventListener("focus", requestAfterBackground);
+ }
+ 
++/**
++ * Navegador comum (cópia da casa): um título aberto pelo Pipoca chega no endereço, como ?abrir=nuvio://detail/movie/tt0133093.
++ * Entra na mesma fila dos links do webOS e abre a tela do título depois da entrada na conta.
++ */
++function setupBrowserTitleLink() {
++  if (Platform.isWebOS() || Platform.isTizen()) return;
++  let alvo = null;
++  try {
++    alvo = new URLSearchParams(window.location.search).get("abrir");
++  } catch (_error) {
++    alvo = null;
++  }
++  if (!alvo) return;
++  takeWebOsLaunchDeepLink({ params: { contentTarget: alvo } });
++  try {
++    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.hash);
++  } catch (_error) {
++    // segue com o endereço como está
++  }
++}
++
+ /**
+  * Samsung Tizen title deep links: the link a launch carries waits through startup, as on webOS. An app opened again
+  * while it runs gets an appcontrol event on the same page, with the new request.
+@@ -1015,6 +1036,7 @@ async function bootstrapApp() {
+   setupProviderCredentialForegroundLifecycle();
+   setupTizenPlaybackLifecycle();
+   setupTizenAppControlLifecycle();
++  setupBrowserTitleLink();
+   setupPluginRuntimeLifecycle();
+   setupWebOsAppLifecycle();
+ 
