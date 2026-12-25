@@ -887,10 +887,11 @@ $('lista').addEventListener('click', abrePorLinha);
 
 // ---------- Casa
 // ---------- Nuvio no navegador (no mesmo site do Pipoca, em nuvio/)
-// Abre o título direto na tela dele; no iPhone continua dentro do app do Pipoca.
+// O Pipoca escolhe; o Nuvio é o player: abre direto na lista de fontes do filme
+// (na série, do próximo episódio). No iPhone continua dentro do app do Pipoca.
 const NUVIO = 'nuvio/';
 function linkNuvio(midia, id) {
-  return NUVIO + '?abrir=' + encodeURIComponent(`nuvio://detail/${midia === 'tv' ? 'series' : 'movie'}/${id}`);
+  return NUVIO + '?abrir=' + encodeURIComponent(`nuvio://detail/${midia === 'tv' ? 'series' : 'movie'}/${id}`) + '&tocar=1';
 }
 // "Continuar assistindo" que o próprio Nuvio guardou neste aparelho (precisa ter aberto o Nuvio aqui uma vez)
 function continuarNuvio() {

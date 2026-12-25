@@ -1,8 +1,16 @@
 diff --git a/js/app.js b/js/app.js
-index 96d7d11..f3c7c8a 100644
+index 96d7d11..6bcb7d4 100644
 --- a/js/app.js
 +++ b/js/app.js
-@@ -853,6 +853,27 @@ function setupProviderCredentialForegroundLifecycle() {
+@@ -74,6 +74,7 @@ import { PluginRuntime } from "./core/player/pluginRuntime.js";
+ import { installPartyEffects } from "./ui/screens/party/partyEffects.js";
+ import {
+   hasPendingLaunchDeepLink,
++  markPendingLaunchPlayOnLoad,
+   openPendingLaunchDeepLink,
+   takeTizenLaunchDeepLink,
+   takeWebOsLaunchDeepLink
+@@ -853,6 +854,34 @@ function setupProviderCredentialForegroundLifecycle() {
    window.addEventListener("focus", requestAfterBackground);
  }
  
@@ -20,6 +28,13 @@ index 96d7d11..f3c7c8a 100644
 +  }
 +  if (!alvo) return;
 +  takeWebOsLaunchDeepLink({ params: { contentTarget: alvo } });
++  let tocar = false;
++  try {
++    tocar = new URLSearchParams(window.location.search).get("tocar") === "1";
++  } catch (_error) {
++    tocar = false;
++  }
++  if (tocar) markPendingLaunchPlayOnLoad();
 +  try {
 +    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.hash);
 +  } catch (_error) {
@@ -30,7 +45,7 @@ index 96d7d11..f3c7c8a 100644
  /**
   * Samsung Tizen title deep links: the link a launch carries waits through startup, as on webOS. An app opened again
   * while it runs gets an appcontrol event on the same page, with the new request.
-@@ -1015,6 +1036,7 @@ async function bootstrapApp() {
+@@ -1015,6 +1044,7 @@ async function bootstrapApp() {
    setupProviderCredentialForegroundLifecycle();
    setupTizenPlaybackLifecycle();
    setupTizenAppControlLifecycle();
@@ -38,6 +53,36 @@ index 96d7d11..f3c7c8a 100644
    setupPluginRuntimeLifecycle();
    setupWebOsAppLifecycle();
  
+diff --git a/js/core/deeplink/launchDeepLink.js b/js/core/deeplink/launchDeepLink.js
+index 963d258..e756284 100644
+--- a/js/core/deeplink/launchDeepLink.js
++++ b/js/core/deeplink/launchDeepLink.js
+@@ -112,6 +112,12 @@ export function hasPendingLaunchDeepLink() {
+  * @param {Set<string>} startupRoutes routes the link waits through (authentication, profiles, setup)
+  * @returns {Promise<boolean>} whether it navigated
+  */
++// Cópia da casa: o Pipoca pede para ir direto à lista de fontes (o Nuvio como player).
++let pendingPlayOnLoad = false;
++export function markPendingLaunchPlayOnLoad() {
++  pendingPlayOnLoad = true;
++}
++
+ export async function openPendingLaunchDeepLink(router, startupRoutes) {
+   const current = router.getCurrent();
+   if (
+@@ -131,9 +137,11 @@ export async function openPendingLaunchDeepLink(router, startupRoutes) {
+   ) {
+     return true;
+   }
++  const playOnLoad = pendingPlayOnLoad;
++  pendingPlayOnLoad = false;
+   await router.navigate(
+     "detail",
+-    { itemId: link.id, itemType: link.type },
++    playOnLoad ? { itemId: link.id, itemType: link.type, playOnLoad: true } : { itemId: link.id, itemType: link.type },
+     current === "detail" ? { replaceHistory: true } : undefined
+   );
+   return true;
 diff --git a/js/ui/navigation/focusEngine.js b/js/ui/navigation/focusEngine.js
 index e402bd2..3b072e6 100644
 --- a/js/ui/navigation/focusEngine.js
