@@ -45,10 +45,16 @@ index 4134966..73dd404 100644
      <!-- Tizen fast path: deferred scripts keep document order but no longer
           parser-block first paint / focus-engine init on single-core TVs.
 diff --git a/js/app.js b/js/app.js
-index 96d7d11..6bcb7d4 100644
+index 96d7d11..59d5c74 100644
 --- a/js/app.js
 +++ b/js/app.js
-@@ -74,6 +74,7 @@ import { PluginRuntime } from "./core/player/pluginRuntime.js";
+@@ -1,4 +1,5 @@
+ import "./ui/components/serverWatchedNotice.js";
++import { marcarTituloPipoca } from "./core/streams/pipocaAutoPlay.js";
+ import { MediaServerSyncService } from "./core/profile/mediaServerSyncService.js";
+ import { installCustomPosterFallback } from "./core/poster/customPoster.js";
+ import { installWebOsImgurImageFallback } from "./core/media/imageProxy.js";
+@@ -74,6 +75,7 @@ import { PluginRuntime } from "./core/player/pluginRuntime.js";
  import { installPartyEffects } from "./ui/screens/party/partyEffects.js";
  import {
    hasPendingLaunchDeepLink,
@@ -56,7 +62,7 @@ index 96d7d11..6bcb7d4 100644
    openPendingLaunchDeepLink,
    takeTizenLaunchDeepLink,
    takeWebOsLaunchDeepLink
-@@ -853,6 +854,34 @@ function setupProviderCredentialForegroundLifecycle() {
+@@ -853,6 +855,38 @@ function setupProviderCredentialForegroundLifecycle() {
    window.addEventListener("focus", requestAfterBackground);
  }
  
@@ -80,7 +86,11 @@ index 96d7d11..6bcb7d4 100644
 +  } catch (_error) {
 +    tocar = false;
 +  }
-+  if (tocar) markPendingLaunchPlayOnLoad();
++  if (tocar) {
++    markPendingLaunchPlayOnLoad();
++    // Pipoca: este título toca sozinho na melhor fonte (core/streams/pipocaAutoPlay.js).
++    marcarTituloPipoca(alvo);
++  }
 +  try {
 +    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.hash);
 +  } catch (_error) {
@@ -91,7 +101,7 @@ index 96d7d11..6bcb7d4 100644
  /**
   * Samsung Tizen title deep links: the link a launch carries waits through startup, as on webOS. An app opened again
   * while it runs gets an appcontrol event on the same page, with the new request.
-@@ -1015,6 +1044,7 @@ async function bootstrapApp() {
+@@ -1015,6 +1049,7 @@ async function bootstrapApp() {
    setupProviderCredentialForegroundLifecycle();
    setupTizenPlaybackLifecycle();
    setupTizenAppControlLifecycle();
@@ -335,6 +345,211 @@ index 0000000..533c572
 +    }
 +  };
 +}
+diff --git a/js/core/streams/pipocaAutoPlay.js b/js/core/streams/pipocaAutoPlay.js
+new file mode 100644
+index 0000000..8a940cd
+--- /dev/null
++++ b/js/core/streams/pipocaAutoPlay.js
+@@ -0,0 +1,154 @@
++// Pipoca: um filme aberto pelo Pipoca (?abrir=nuvio://detail/movie/tt…&tocar=1) toca sozinho
++// na melhor fonte e, se ela não começar, cai para a próxima. Só vale para esse título: o resto
++// do Nuvio segue os ajustes de reprodução automática da pessoa.
++//
++// Melhor fonte, nesta ordem:
++// 1. uma que este navegador toca (HEVC/H.265 e Dolby Vision só onde o navegador decodifica;
++//    AV1, VVC, 3D e imagens de disco por último);
++// 2. bitrate de até 25 Mbps primeiro (navegador de carro/celular não segura um Remux 4K);
++// 3. maior resolução; 4. Remux, Blu-ray, WEB-DL…; 5. legenda em português (ou lançamento
++// brasileiro), depois inglês; 6. maior bitrate. Fontes ainda baixando (⏳) e CAM nunca.
++
++export const PIPOCA_MODE = "PIPOCA_BEST";
++const LIMITE_MBPS_NAVEGADOR = 25;
++
++let tituloPipoca = "";
++
++/** Marca o título que o Pipoca mandou tocar (o link nuvio://detail/<tipo>/<id>). */
++export function marcarTituloPipoca(link) {
++  const achado = /^nuvio:\/\/detail\/[^/]+\/([^/?#]+)/i.exec(String(link || "").trim());
++  tituloPipoca = achado ? decodeURIComponent(achado[1]) : "";
++}
++
++export function ehTituloPipoca(itemId) {
++  return Boolean(tituloPipoca) && String(itemId || "") === tituloPipoca;
++}
++
++/** Os ajustes de reprodução automática valendo para este título. Não grava nada. */
++export function comAjustesPipoca(settings = {}, itemId = "") {
++  if (!ehTituloPipoca(itemId)) {
++    return settings;
++  }
++  return {
++    ...settings,
++    streamAutoPlayMode: PIPOCA_MODE,
++    streamAutoPlayTimeoutSeconds: 10,
++    streamAutoPlaySource: "ALL_SOURCES",
++    streamAutoPlaySelectedAddons: [],
++    streamAutoPlaySelectedPlugins: [],
++    streamAutoPlayFallbackOnFailure: true,
++    streamAutoPlayFallbackMaxSources: Math.max(6, Number(settings.streamAutoPlayFallbackMaxSources) || 0),
++    streamAutoPlayFallbackStartupTimeoutSeconds: Math.max(
++      25,
++      Number(settings.streamAutoPlayFallbackStartupTimeoutSeconds) || 0
++    )
++  };
++}
++
++let hevcCache = null;
++function navegadorTocaHevc() {
++  if (hevcCache !== null) return hevcCache;
++  hevcCache = false;
++  try {
++    const tipos = ['video/mp4; codecs="hvc1.2.4.L153.B0"', 'video/mp4; codecs="hev1.2.4.L153.B0"'];
++    const MS = globalThis.MediaSource || globalThis.ManagedMediaSource;
++    if (MS?.isTypeSupported) {
++      hevcCache = tipos.some((tipo) => MS.isTypeSupported(tipo));
++    }
++    if (!hevcCache && globalThis.document?.createElement) {
++      const video = document.createElement("video");
++      hevcCache = tipos.some((tipo) => Boolean(video.canPlayType?.(tipo)));
++    }
++  } catch (_) {
++    hevcCache = false;
++  }
++  return hevcCache;
++}
++
++function textoDa(stream = {}) {
++  const hints = stream.behaviorHints || stream.raw?.behaviorHints || {};
++  return [stream.name, stream.title, stream.description, hints.filename]
++    .map((parte) => String(parte || ""))
++    .filter(Boolean)
++    .join("\n");
++}
++
++function trecho(texto, marca) {
++  const inicio = texto.indexOf(marca);
++  if (inicio < 0) return "";
++  const resto = texto.slice(inicio + marca.length);
++  const fim = resto.search(/[\n📁📝]/u);
++  return (fim < 0 ? resto : resto.slice(0, fim)).toLowerCase();
++}
++
++function numeroAntes(unidade, texto) {
++  const achado = new RegExp(`([0-9]+(?:[.,][0-9]+)?)\\s*${unidade}\\b`, "i").exec(texto);
++  return achado ? Number(achado[1].replace(",", ".")) : null;
++}
++
++/** A nota de uma fonte, ou null para nunca escolher. Exportada para testes. */
++export function notaPipoca(stream = {}, { tocaHevc = navegadorTocaHevc(), noNavegador = true } = {}) {
++  const texto = textoDa(stream);
++  const baixo = texto.toLowerCase();
++  const tem = (padrao) => padrao.test(baixo);
++  if (texto.includes("⏳") || tem(/\buncached\b|not cached/)) return null;
++  if (tem(/\b(cam|camrip|hdcam|telesync|hdts|hd-ts|tc|hdtc|telecine|screener|scr)\b/)) return null;
++
++  let tocaBem = 1;
++  if (tem(/\.iso\b|\bbdmv\b|\bcomplete[ ._-]+(uhd[ ._-]+)?blu-?ray|\b(av1|vvc|h\.?266|3d|sbs)\b/)) tocaBem = 0;
++  if (!tocaHevc && tem(/\b(hevc|x265|h\.?265)\b|\bdv\b|dolby ?vision|\bdovi\b/)) tocaBem = 0;
++
++  let resolucao = 0;
++  if (tem(/2160p|\b4k\b|\buhd\b/)) resolucao = 4;
++  else if (tem(/1440p/)) resolucao = 3;
++  else if (tem(/1080p/)) resolucao = 2;
++  else if (tem(/720p/)) resolucao = 1;
++
++  let qualidade = 1;
++  if (tem(/remux/)) qualidade = 5;
++  else if (tem(/blu-?ray|\bbd-?rip\b|\bbr-?rip\b/)) qualidade = 4;
++  else if (tem(/web-?rip/)) qualidade = 2;
++  else if (tem(/web-?dl|\bweb\b/)) qualidade = 3;
++
++  const legendas = trecho(texto, "📝");
++  const audio = trecho(texto, "🌎");
++  const portugues = /portugu|pt-?br|brazil|brasil/;
++  let legenda = 0;
++  if (portugues.test(legendas) || portugues.test(audio) || tem(/legendad|dublad|curupira|\bbra\b|\bnacional\b/)) {
++    legenda = 2;
++  } else if (/english|\beng\b/.test(legendas) || (!legendas && tem(/\b(esubs?|msubs?|multi-?subs?)\b/))) {
++    legenda = 1;
++  }
++
++  let bitrate = numeroAntes("mbps", baixo);
++  if (bitrate == null) {
++    const gb = numeroAntes("gb", baixo);
++    const bytes = Number((stream.behaviorHints || stream.raw?.behaviorHints || {}).videoSize) || 0;
++    bitrate = gb != null ? gb * 1.1 : bytes ? (bytes / 1e9) * 1.1 : 0;
++  }
++  const cabe = noNavegador ? (bitrate > 0 && bitrate <= LIMITE_MBPS_NAVEGADOR ? 1 : 0) : 1;
++
++  return [tocaBem, cabe, resolucao, qualidade, legenda, bitrate];
++}
++
++function maior(a, b) {
++  for (let i = 0; i < a.length; i += 1) {
++    if (a[i] !== b[i]) return a[i] > b[i];
++  }
++  return false;
++}
++
++/** A melhor fonte da lista (as que dão para tocar já filtradas), ou null. */
++export function melhorFontePipoca(streams = [], opcoes = {}) {
++  let melhor = null;
++  let melhorNota = null;
++  (Array.isArray(streams) ? streams : []).forEach((stream) => {
++    const nota = notaPipoca(stream, opcoes);
++    if (!nota) return;
++    if (!melhorNota || maior(nota, melhorNota)) {
++      melhor = stream;
++      melhorNota = nota;
++    }
++  });
++  return melhor;
++}
+diff --git a/js/core/streams/streamAutoPlaySelector.js b/js/core/streams/streamAutoPlaySelector.js
+index 604e594..73d9c66 100644
+--- a/js/core/streams/streamAutoPlaySelector.js
++++ b/js/core/streams/streamAutoPlaySelector.js
+@@ -1,6 +1,7 @@
+ import { filenameMatches } from "./filenameEpisodeMatcher.js";
+ import { indexOfPluginBingeMatch } from "./pluginBingeGroup.js";
+ import { canResolveMediaServerStream } from "../../data/mediaserver/mediaServerRepository.js";
++import { PIPOCA_MODE, melhorFontePipoca } from "./pipocaAutoPlay.js";
+ // Auto stream selection, ported from the Android TV app's StreamAutoPlaySelector
+ // and StreamAutoPlayPolicy so the two clients behave the same. Given the list of
+ // streams shown in the picker and the user's auto-play settings, it returns the
+@@ -9,7 +10,9 @@ import { canResolveMediaServerStream } from "../../data/mediaserver/mediaServerR
+ export const STREAM_AUTO_PLAY_MODE = {
+   MANUAL: "MANUAL",
+   FIRST_STREAM: "FIRST_STREAM",
+-  REGEX_MATCH: "REGEX_MATCH"
++  REGEX_MATCH: "REGEX_MATCH",
++  // Pipoca: só existe nos ajustes do título que o Pipoca mandou tocar (pipocaAutoPlay.js).
++  [PIPOCA_MODE]: PIPOCA_MODE
+ };
+ 
+ export const STREAM_AUTO_PLAY_SOURCE = {
+@@ -81,7 +84,7 @@ export function isAutoPlayEffectivelyEnabled(settings = {}) {
+     return true;
+   }
+   const mode = normalizeMode(settings.streamAutoPlayMode);
+-  if (mode === STREAM_AUTO_PLAY_MODE.FIRST_STREAM) {
++  if (mode === STREAM_AUTO_PLAY_MODE.FIRST_STREAM || mode === PIPOCA_MODE) {
+     return true;
+   }
+   if (mode === STREAM_AUTO_PLAY_MODE.REGEX_MATCH) {
+@@ -315,6 +318,12 @@ export function selectAutoPlayStream(streams, options = {}) {
+     return candidates.find((stream) => isPlayableStream(stream)) || null;
+   }
+ 
++  if (mode === PIPOCA_MODE) {
++    return melhorFontePipoca(
++      candidates.filter((stream) => (!externalUrlOf(stream) || isNuvioAppLink(stream)) && isPlayableStream(stream))
++    );
++  }
++
+   // REGEX_MATCH
+   const pattern = String(options.regexPattern || "").trim();
+   // An empty or unusable pattern matches everything as /(?:)/. Android's
 diff --git a/js/ui/navigation/focusEngine.js b/js/ui/navigation/focusEngine.js
 index e402bd2..3b072e6 100644
 --- a/js/ui/navigation/focusEngine.js
@@ -400,6 +615,36 @@ index 9b68705..adb1b56 100644
          ["avplaysubtitlechange", onAvPlaySubtitleChange],
          ["webosaudiotrackselectionchanged", onWebOsAudioTrackSelectionChanged],
          [
+diff --git a/js/ui/screens/player/playerScreenMethods-35-play-stream-candidate.js b/js/ui/screens/player/playerScreenMethods-35-play-stream-candidate.js
+index 53e7bab..6e68e8e 100644
+--- a/js/ui/screens/player/playerScreenMethods-35-play-stream-candidate.js
++++ b/js/ui/screens/player/playerScreenMethods-35-play-stream-candidate.js
+@@ -6,6 +6,7 @@ import { findSourceRefreshCandidate, hasLikelyExpiringPlaybackCredentials } from
+ import { isSourceFallbackActive, nextSourceFallbackCandidate, sourceFallbackKey } from "../../../core/player/sourceFallback.js";
+ import * as internals from "./playerScreenContext.js";
+ import { UsenetStartupDiagnostics } from "../../../core/usenet/usenetStartupDiagnostics.js";
++import { comAjustesPipoca } from "../../../core/streams/pipocaAutoPlay.js";
+ 
+ const EXPIRED_LINK_REFRESH_TIMEOUT_MS = 15000;
+ // Android polls the joined source search 30 times, 500 ms apart.
+@@ -478,7 +479,7 @@ export function createPlayerScreenMethods35() {
+     scheduleSourceStartupTimeout() {
+       clearTimeout(this.sourceStartupTimeoutTimer);
+       this.sourceStartupTimeoutTimer = null;
+-      const settings = PlayerSettingsStore.get();
++      const settings = comAjustesPipoca(PlayerSettingsStore.get(), this.params?.itemId);
+       if (!isSourceFallbackActive(settings) || !this.autoSelectedSourceKey) {
+         return;
+       }
+@@ -528,7 +529,7 @@ export function createPlayerScreenMethods35() {
+       if (this.sourceFallbackInFlight) {
+         return true;
+       }
+-      const settings = PlayerSettingsStore.get();
++      const settings = comAjustesPipoca(PlayerSettingsStore.get(), this.params?.itemId);
+       if (
+         this.sourceFallbackExhausted ||
+         !isSourceFallbackActive(settings) ||
 diff --git a/js/ui/screens/player/playerScreenMethods-39-refresh-track-dialogs.js b/js/ui/screens/player/playerScreenMethods-39-refresh-track-dialogs.js
 index d247d4c..83b3f78 100644
 --- a/js/ui/screens/player/playerScreenMethods-39-refresh-track-dialogs.js
@@ -505,3 +750,85 @@ index 0b84b6d..e565cb7 100644
        if (Number.isFinite(selectedEntry.avplayAudioTrackIndex)) {
          // A supported AVPlay track replaces a pending Tizen DTS/TrueHD conversion.
          PlayerController.stopTizenDtsAudioTranscode?.();
+diff --git a/js/ui/screens/stream/streamScreenMethods-03-mount.js b/js/ui/screens/stream/streamScreenMethods-03-mount.js
+index a0371c3..1a2049b 100644
+--- a/js/ui/screens/stream/streamScreenMethods-03-mount.js
++++ b/js/ui/screens/stream/streamScreenMethods-03-mount.js
+@@ -1,5 +1,6 @@
+ import { activeStreamLinkProfile } from "../../../data/local/streamLinkCacheStore.js";
+ import * as internals from "./streamScreen.js";
++import { comAjustesPipoca } from "../../../core/streams/pipocaAutoPlay.js";
+ 
+ export function createStreamScreenMethods03() {
+   const {
+@@ -56,7 +57,7 @@ export function createStreamScreenMethods03() {
+       // title again from Detail is a new stream search.
+       const returningFromPlayer = Boolean(navigationContext?.isBackNavigation && navigationContext?.previousRoute === "player");
+       this.autoResumeAttempted = returningFromPlayer;
+-      const playerSettings = PlayerSettingsStore.get();
++      const playerSettings = comAjustesPipoca(PlayerSettingsStore.get(), this.params?.itemId);
+       const reusableStream = playerSettings.streamReuseLastLinkEnabled
+         ? StreamPreferencesStore.getValid(
+             this.params?.itemId,
+diff --git a/js/ui/screens/stream/streamScreenMethods-05-maybe-auto-resume-stream.js b/js/ui/screens/stream/streamScreenMethods-05-maybe-auto-resume-stream.js
+index a82b038..0ef4b11 100644
+--- a/js/ui/screens/stream/streamScreenMethods-05-maybe-auto-resume-stream.js
++++ b/js/ui/screens/stream/streamScreenMethods-05-maybe-auto-resume-stream.js
+@@ -3,6 +3,7 @@ import { StreamLinkCacheStore, activeStreamLinkProfile } from "../../../data/loc
+ import { BuiltInUsenetService } from "../../../core/usenet/builtInUsenetService.js";
+ import { cachedStreamLinkCandidate } from "../../../core/streams/streamLinkReuse.js";
+ import * as internals from "./streamScreen.js";
++import { PIPOCA_MODE, comAjustesPipoca, ehTituloPipoca } from "../../../core/streams/pipocaAutoPlay.js";
+ 
+ export function createStreamScreenMethods05() {
+   const {
+@@ -28,7 +29,7 @@ export function createStreamScreenMethods05() {
+ 
+   return {
+     initializeDirectAutoPlayFlow({ returningFromPlayer = false } = {}) {
+-      const settings = PlayerSettingsStore.get();
++      const settings = comAjustesPipoca(PlayerSettingsStore.get(), this.params?.itemId);
+       this.directAutoPlayFlowEnabled = false;
+       this.directAutoPlayOverlayActive = false;
+       this.directAutoPlayMessage = "";
+@@ -38,7 +39,7 @@ export function createStreamScreenMethods05() {
+       const mode = String(settings.streamAutoPlayMode || "MANUAL")
+         .trim()
+         .toUpperCase();
+-      let directAutoPlay = mode === "FIRST_STREAM" || mode === "REGEX_MATCH";
++      let directAutoPlay = mode === "FIRST_STREAM" || mode === "REGEX_MATCH" || mode === PIPOCA_MODE;
+       if (mode === "REGEX_MATCH" && !isRegexSelectionConfigured(settings.streamAutoPlayRegex)) {
+         directAutoPlay = false;
+       }
+@@ -59,7 +60,10 @@ export function createStreamScreenMethods05() {
+     },
+     scheduleDirectAutoPlayHardTimeout() {
+       this.cancelAutoPlayHardTimeout();
+-      const waitSeconds = Math.max(0, Math.trunc(Number(PlayerSettingsStore.get().streamAutoPlayTimeoutSeconds || 0)));
++      const waitSeconds = Math.max(
++        0,
++        Math.trunc(Number(comAjustesPipoca(PlayerSettingsStore.get(), this.params?.itemId).streamAutoPlayTimeoutSeconds || 0))
++      );
+       const delayMs = (waitSeconds === 2147483647 ? 0 : waitSeconds * 1000) + 60000;
+       this.autoPlayHardTimeoutTimer = setTimeout(() => {
+         this.autoPlayHardTimeoutTimer = null;
+@@ -209,7 +213,7 @@ export function createStreamScreenMethods05() {
+       if (Router.getCurrent() !== "stream") {
+         return;
+       }
+-      const settings = PlayerSettingsStore.get();
++      const settings = comAjustesPipoca(PlayerSettingsStore.get(), this.params?.itemId);
+       if (this.params?.manualSelection) {
+         return;
+       }
+@@ -273,7 +277,9 @@ export function createStreamScreenMethods05() {
+           this.directAutoPlayOverlayActive &&
+           this.autoPlaySelectionReady &&
+           !this.autoPlayTimeoutUnlimited &&
+-          !this.hasPendingDebridCacheChecks()
++          !this.hasPendingDebridCacheChecks() &&
++          // Pipoca: uma fonte que ainda não respondeu pode ter a melhor; espera todas.
++          !ehTituloPipoca(this.params?.itemId)
+         ) {
+           this.revealStreamPickerFromAutoPlay();
+         }

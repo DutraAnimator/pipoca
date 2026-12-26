@@ -18,6 +18,12 @@ hospedado aqui para abrir no navegador do carro e do celular, junto com o Pipoca
     aac-encoder (MPL-2.0; codecs do FFmpeg/libavcodec, LGPL-2.1). A ideia veio do fork NuvioWeb
     (https://gitea.com/moon_light/NuvioWeb, GPL-3.0).
     Para diagnóstico: no console aparecem linhas "[Pipoca áudio]"; `localStorage["pipoca.audio.forcar"]="1"` força a conversão.
+  - **fonte automática para o Pipoca**: um filme aberto pelo Pipoca com `&tocar=1` não mostra a lista de fontes. O Nuvio espera
+    as fontes (até 10 s, ou até todas responderem), escolhe a melhor e, se ela não começar em 25 s, tenta a próxima (até 6).
+    Ordem: uma que o navegador toca (HEVC/Dolby Vision só se o navegador decodificar), até 25 Mbps primeiro, maior resolução,
+    Remux > Blu-ray > WEB-DL, legenda em português (ou lançamento brasileiro) > inglês, maior bitrate. Fontes ainda baixando (⏳)
+    e CAM nunca. Só vale para esse título; o resto segue os ajustes de reprodução automática do perfil.
+    Código em `js/core/streams/pipocaAutoPlay.js` (no patch).
   - **no celular**, a tela é desenhada como uma TV de 1600 px reduzida, com o celular deitado; em pé aparece "Vire o celular de lado"
     (script e estilo no começo do `index.html`).
 - Não é um app oficial hospedado pelo Nuvio; todo o crédito é dos autores do projeto.
