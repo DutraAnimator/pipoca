@@ -514,7 +514,7 @@ function abreFicha(x) {
       <div class="tags" id="fTags">${x.generos.map(g => GEN[g] ? `<span>${esc(GEN[g])}</span>` : '').join('')}</div>
       <p class="sin" id="fSin">${esc(x.sinopse) || '<span style="color:var(--mut)">Carregando…</span>'}</p>
       <div id="fMais"></div>
-      <a class="nuvio" id="fNuvio" href="${esc(linkNuvio(x.midia, 'tmdb:' + x.id))}"><svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg>Assistir no Nuvio</a>
+      ${botoesNuvio(x.midia, 'tmdb:' + x.id)}
       <a class="trailer" id="fTrailer" href="${yt}" target="_blank" rel="noopener"><svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg>Ver trailer no YouTube</a>
       <div class="acoes"><button class="v" data-a="visto" aria-pressed="${meu?.status === 'visto'}">Já vi</button><button class="q" data-a="quero" aria-pressed="${meu?.status === 'quero'}">Quero ver</button><button class="f" data-a="fora" aria-pressed="${meu?.status === 'fora'}">Sem interesse</button></div>
       ${meu?.status === 'quero' ? `<p style="margin:10px 0 0;text-align:center"><button class="chip" id="meuProx" aria-pressed="${proximos[eu] === x.midia + '|' + x.id}" style="${proximos[eu] === x.midia + '|' + x.id ? '' : 'color:var(--star)'}">${proximos[eu] === x.midia + '|' + x.id ? '⭐ É o seu próximo na TV' : '⭐ Meu próximo'}</button></p>` : ''}
@@ -545,7 +545,8 @@ async function carregaDetalhes(x) {
   try {
     const d = await tmdb(`/${x.midia}/${x.id}`, { append_to_response: 'credits,videos,external_ids', include_video_language: 'en,null' });
     const imdb = d.imdb_id || d.external_ids?.imdb_id;
-    if (imdb && $('fNuvio')) $('fNuvio').href = linkNuvio(x.midia, imdb);
+    if (imdb && $('fNuvio')) $('fNuvio').href = IOS ? linkApp(x.midia, imdb) : linkNuvio(x.midia, imdb);
+    if (imdb && $('fNuvioWeb')) $('fNuvioWeb').href = linkNuvio(x.midia, imdb);
     if ($('fundo').hidden || !$('fSin')) return;
     const n = norm(d, x.midia);
     if (!x.fundo && n.fundo) { x.fundo = n.fundo; $('fCapa').firstElementChild.outerHTML = capaHTML(x, 'w500', true); }
@@ -893,6 +894,18 @@ const NUVIO = 'nuvio/';
 function linkNuvio(midia, id) {
   return NUVIO + '?abrir=' + encodeURIComponent(`nuvio://detail/${midia === 'tv' ? 'series' : 'movie'}/${id}`) + '&tocar=1';
 }
+// No iPhone o Nuvio é o app de verdade: o botão abre o título nele (nuvio://).
+// O Nuvio do navegador fica como segunda opção, para quem ainda não tem o app.
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function linkApp(midia, id) {
+  return `nuvio://meta?type=${midia === 'tv' ? 'series' : 'movie'}&id=${encodeURIComponent(id)}`;
+}
+const PLAY = '<svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg>';
+function botoesNuvio(midia, id) {
+  if (!IOS) return `<a class="nuvio" id="fNuvio" href="${esc(linkNuvio(midia, id))}">${PLAY}Assistir no Nuvio</a>`;
+  return `<a class="nuvio" id="fNuvio" href="${esc(linkApp(midia, id))}">${PLAY}Assistir no app do Nuvio</a>`
+    + `<a class="nuvioweb" id="fNuvioWeb" href="${esc(linkNuvio(midia, id))}">ou no Nuvio do navegador</a>`;
+}
 // "Continuar assistindo" que o próprio Nuvio guardou neste aparelho (precisa ter aberto o Nuvio aqui uma vez)
 function continuarNuvio() {
   try {
@@ -909,13 +922,13 @@ function continuarNuvio() {
       const ep = i.season != null && i.episode != null ? `S${String(i.season).padStart(2, '0')}E${String(i.episode).padStart(2, '0')}` : '';
       const prog = Number(i.durationMs) > 0 ? Math.min(1, Number(i.positionMs || 0) / Number(i.durationMs)) : 0;
       const imagem = i.landscapePoster || i.background || i.backdrop || i.episodeThumbnail || i.thumbnail || i.poster || '';
-      return { nome, ep, prog, imagem: /^https:\/\//.test(imagem) ? imagem : '', link: linkNuvio(serie ? 'tv' : 'movie', id) };
+      return { nome, ep, prog, imagem: /^https:\/\//.test(imagem) ? imagem : '', link: (IOS ? linkApp : linkNuvio)(serie ? 'tv' : 'movie', id) };
     }).filter(Boolean).slice(0, 3);
   } catch (e) { return []; }
 }
 function desenhaNuvio() {
   const itens = continuarNuvio();
-  $('nuvioCont').innerHTML = `<div class="nvtopo"><h3 class="t">Continuar no Nuvio</h3><a class="chip" href="${NUVIO}">Abrir o Nuvio</a></div>`
+  $('nuvioCont').innerHTML = `<div class="nvtopo"><h3 class="t">Continuar no Nuvio</h3><a class="chip" href="${IOS ? 'nuvio://' : NUVIO}">Abrir o Nuvio</a></div>`
     + (itens.length ? `<div class="fil nv">${itens.map(i => `<a class="nvc" href="${esc(i.link)}"><span class="nvi">${i.imagem ? `<img src="${esc(i.imagem)}" alt="" loading="lazy">` : ''}${i.prog ? `<i style="width:${Math.max(4, Math.round(i.prog * 100))}%"></i>` : ''}</span><b>${esc(i.nome)}</b>${i.ep ? `<small>${esc(i.ep)}</small>` : ''}</a>`).join('')}</div>`
       : '<p class="sub">Abra o Nuvio aqui uma vez e entre com a sua conta: o que vocês estão vendo aparece nesta linha.</p>');
 }
