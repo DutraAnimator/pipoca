@@ -906,8 +906,12 @@ function botoesNuvio(midia, id) {
   return `<a class="nuvio" id="fNuvio" href="${esc(linkApp(midia, id))}">${PLAY}Assistir no app do Nuvio</a>`
     + `<a class="nuvioweb" id="fNuvioWeb" href="${esc(linkNuvio(midia, id))}">ou no Nuvio do navegador</a>`;
 }
-// "Continuar assistindo" que o próprio Nuvio guardou neste aparelho (precisa ter aberto o Nuvio aqui uma vez)
-function continuarNuvio() {
+// ---------- Continuar no Nuvio
+// Vem da conta do Nuvio, na nuvem: o que foi visto na TV, no iPhone ou no carro aparece aqui
+// na hora. Usa o login do Nuvio do navegador, que mora neste mesmo endereço (nuvio/). Série
+// com o episódio terminado mostra o próximo (ou quando ele estreia). Sem esse login, cai na
+// cópia que o Nuvio do navegador guardou aqui da última vez que foi aberto.
+function continuarCopia() {
   try {
     const loja = JSON.parse(localStorage.getItem('homeContinueWatchingDisplaySnapshot') || '{}') || {};
     const ultimo = Object.values(loja).filter(e => e && Array.isArray(e.items))
@@ -919,18 +923,141 @@ function continuarNuvio() {
       if (!id || !nome) return null;
       const t = String(i.contentType || i.apiType || i.type || '').toLowerCase();
       const serie = /series|tv|show/.test(t) || (i.season != null && i.episode != null);
-      const ep = i.season != null && i.episode != null ? `S${String(i.season).padStart(2, '0')}E${String(i.episode).padStart(2, '0')}` : '';
+      const ep = i.season != null && i.episode != null ? sxe(i.season, i.episode) : '';
       const prog = Number(i.durationMs) > 0 ? Math.min(1, Number(i.positionMs || 0) / Number(i.durationMs)) : 0;
       const imagem = i.landscapePoster || i.background || i.backdrop || i.episodeThumbnail || i.thumbnail || i.poster || '';
       return { nome, ep, prog, imagem: /^https:\/\//.test(imagem) ? imagem : '', link: (IOS ? linkApp : linkNuvio)(serie ? 'tv' : 'movie', id) };
     }).filter(Boolean).slice(0, 3);
   } catch (e) { return []; }
 }
-function desenhaNuvio() {
-  const itens = continuarNuvio();
+const sxe = (t, e) => `S${String(t).padStart(2, '0')}E${String(e).padStart(2, '0')}`;
+
+let nuvioNuvem = null, nuvioNuvemEm = 0, nuvioNuvemRodando = false;
+const nuvioTmdb = new Map();
+
+async function nuvioConfig() {
+  if (nuvioConfig.v) return nuvioConfig.v;
+  const t = await (await fetch(NUVIO + 'nuvio.env.js', { cache: 'no-cache' })).text();
+  const url = /NUVIO_SUPABASE_URL:"([^"]+)"/.exec(t)?.[1], chave = /NUVIO_SUPABASE_ANON_KEY:"([^"]+)"/.exec(t)?.[1];
+  if (!url || !chave) throw new Error('config do Nuvio');
+  return (nuvioConfig.v = { url, chave });
+}
+function expiraEm(jwt) {
+  try { return JSON.parse(atob(jwt.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))).exp * 1000; } catch (e) { return 0; }
+}
+// O login do Nuvio do navegador. Quando vence, renova e grava de volta no mesmo lugar,
+// porque é a mesma sessão que o Nuvio do navegador usa.
+async function nuvioLogin(cfg) {
+  const ok = v => v && v !== 'null' && v !== 'undefined';
+  const at = localStorage.getItem('access_token'), rt = localStorage.getItem('refresh_token');
+  if (!ok(at) || localStorage.getItem('is_anonymous_session') === '1') return null;
+  if (expiraEm(at) - Date.now() > 120000) return at;
+  if (!ok(rt)) return null;
+  const r = await fetch(cfg.url + '/auth/v1/token?grant_type=refresh_token', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', apikey: cfg.chave }, body: JSON.stringify({ refresh_token: rt })
+  });
+  if (!r.ok) return null;
+  const s = await r.json();
+  if (!s.access_token) return null;
+  localStorage.setItem('access_token', s.access_token);
+  if (s.refresh_token) localStorage.setItem('refresh_token', s.refresh_token);
+  return s.access_token;
+}
+function perfilNuvio() {
+  try { return Number(JSON.parse(localStorage.getItem('activeProfileId') || '"1"')) || 1; } catch (e) { return 1; }
+}
+// id do Nuvio (tt… do IMDb ou tmdb:…) → título no TMDB
+async function nuvioTitulo(idNuvio, serie) {
+  const k = idNuvio + (serie ? '|tv' : '|movie');
+  if (nuvioTmdb.has(k)) return nuvioTmdb.get(k);
+  const p = (async () => {
+    const m = serie ? 'tv' : 'movie';
+    let id = /^tmdb:(\d+)/.exec(idNuvio)?.[1];
+    if (!id && /^tt\d+$/.test(idNuvio)) {
+      const f = await tmdb(`/find/${idNuvio}`, { external_source: 'imdb_id' });
+      id = (serie ? f.tv_results : f.movie_results)?.[0]?.id;
+    }
+    if (!id) return null;
+    const d = await tmdb(`/${m}/${id}`);
+    return { id, nome: (serie ? d.name : d.title) || '', fundo: d.backdrop_path, temporadas: d.number_of_seasons || 0 };
+  })().catch(() => { nuvioTmdb.delete(k); return null; });
+  nuvioTmdb.set(k, p);
+  return p;
+}
+async function nuvioTemporada(idTmdb, temporada) {
+  const k = `t${idTmdb}|${temporada}`;
+  if (!nuvioTmdb.has(k)) nuvioTmdb.set(k, tmdb(`/tv/${idTmdb}/season/${temporada}`).catch(() => { nuvioTmdb.delete(k); return null; }));
+  return nuvioTmdb.get(k);
+}
+async function nuvioItem(r) {
+  const idNuvio = String(r.content_id || '').trim();
+  const serie = /series|tv|show/i.test(String(r.content_type || '')) || r.season != null;
+  if (!idNuvio) return null;
+  const pos = Number(r.position) || 0, dur = Number(r.duration) || 0;
+  const frac = dur > 0 ? Math.min(1, pos / dur) : 0;
+  const t = await nuvioTitulo(idNuvio, serie);
+  if (!t || !t.nome) return null;
+  const link = (IOS ? linkApp : linkNuvio)(serie ? 'tv' : 'movie', idNuvio);
+  if (!serie) {
+    if (frac >= 0.92) return null;                       // filme terminado
+    return { nome: t.nome, ep: '', prog: frac, imagem: img(t.fundo, 'w500') || '', link };
+  }
+  let s = Number(r.season), e = Number(r.episode);
+  if (!(s >= 0 && e >= 1)) return { nome: t.nome, ep: '', prog: frac, imagem: img(t.fundo, 'w500') || '', link };
+  let temp = await nuvioTemporada(t.id, s);
+  if (frac < 0.9) {
+    const atual = temp?.episodes?.find(x => x.episode_number === e);
+    return { nome: t.nome, ep: sxe(s, e), prog: frac, imagem: img(atual?.still_path, 'w300') || img(t.fundo, 'w500') || '', link };
+  }
+  // episódio terminado: o próximo
+  let prox = temp?.episodes?.find(x => x.episode_number === e + 1);
+  if (!prox && s + 1 <= t.temporadas) {
+    s += 1; temp = await nuvioTemporada(t.id, s);
+    prox = temp?.episodes?.find(x => x.episode_number === 1);
+  }
+  if (!prox) return null;                                // série vista até o fim
+  const hoje = new Date().toISOString().slice(0, 10);
+  const estreia = prox.air_date && prox.air_date > hoje
+    ? ' · estreia ' + prox.air_date.slice(8, 10) + '/' + prox.air_date.slice(5, 7) : '';
+  if (!prox.air_date && !estreia) return null;           // sem data: ainda não anunciado
+  return { nome: t.nome, ep: 'Próximo: ' + sxe(s, prox.episode_number) + estreia, prog: 0,
+    imagem: img(prox.still_path, 'w300') || img(t.fundo, 'w500') || '', link };
+}
+async function atualizaNuvioNuvem() {
+  if (DEMO || nuvioNuvemRodando || Date.now() - nuvioNuvemEm < 20000) return;
+  nuvioNuvemRodando = true;
+  try {
+    const cfg = await nuvioConfig();
+    const at = await nuvioLogin(cfg);
+    if (!at) return;
+    const r = await fetch(cfg.url + '/rest/v1/rpc/sync_pull_watch_progress', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', apikey: cfg.chave, Authorization: 'Bearer ' + at },
+      body: JSON.stringify({ p_profile_id: perfilNuvio() })
+    });
+    if (!r.ok) return;
+    const linhas = await r.json();
+    if (!Array.isArray(linhas)) return;
+    // o mais recente de cada título
+    const porTitulo = new Map();
+    for (const l of linhas) {
+      const k = String(l.content_id || '');
+      if (!k) continue;
+      if (!porTitulo.has(k) || Number(l.last_watched) > Number(porTitulo.get(k).last_watched)) porTitulo.set(k, l);
+    }
+    const ordem = [...porTitulo.values()].sort((a, b) => Number(b.last_watched) - Number(a.last_watched)).slice(0, 14);
+    const itens = (await Promise.all(ordem.map(l => nuvioItem(l).catch(() => null)))).filter(Boolean).slice(0, 8);
+    nuvioNuvem = itens;
+    nuvioNuvemEm = Date.now();
+    if (aba === 'casa' && $('nuvioCont')) desenhaNuvio(false);
+  } catch (e) {} finally { nuvioNuvemRodando = false; }
+}
+function desenhaNuvio(buscar = true) {
+  const itens = nuvioNuvem || continuarCopia();
   $('nuvioCont').innerHTML = `<div class="nvtopo"><h3 class="t">Continuar no Nuvio</h3><a class="chip" href="${IOS ? 'nuvio://' : NUVIO}">Abrir o Nuvio</a></div>`
     + (itens.length ? `<div class="fil nv">${itens.map(i => `<a class="nvc" href="${esc(i.link)}"><span class="nvi">${i.imagem ? `<img src="${esc(i.imagem)}" alt="" loading="lazy">` : ''}${i.prog ? `<i style="width:${Math.max(4, Math.round(i.prog * 100))}%"></i>` : ''}</span><b>${esc(i.nome)}</b>${i.ep ? `<small>${esc(i.ep)}</small>` : ''}</a>`).join('')}</div>`
       : '<p class="sub">Abra o Nuvio aqui uma vez e entre com a sua conta: o que vocês estão vendo aparece nesta linha.</p>');
+  if (buscar) atualizaNuvioNuvem();
 }
 
 function desenhaCasa() {
