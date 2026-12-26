@@ -8,5 +8,14 @@ hospedado aqui para abrir no navegador do carro e do celular, junto com o Pipoca
 - Mudanças no código, todas em `pipoca-mudancas.patch`:
   - um endereço como `?abrir=nuvio://detail/movie/tt0133093` abre a tela do título; com `&tocar=1`, vai direto à lista de fontes
     (é assim que o Pipoca usa o Nuvio como player);
-  - no navegador comum, toque e mouse funcionam como o ponteiro do controle da LG (para escolher a fonte, por exemplo).
+  - no navegador comum, toque e mouse funcionam como o ponteiro do controle da LG (para escolher a fonte, por exemplo);
+  - **som no navegador do carro**: o navegador não toca áudio Dolby (AC-3, E-AC-3), DTS nem TrueHD e o filme ficava mudo.
+    Agora o Nuvio lê o arquivo por partes, converte o áudio para estéreo (Opus, ou AAC) no próprio navegador e toca tudo
+    pelo mesmo player (Media Source Extensions). O vídeo não é recodificado. Dá para trocar a faixa de áudio no menu de áudio.
+    Só funciona quando o servidor do arquivo permite leitura pelo navegador (CORS); senão o filme toca como antes.
+    Código em `js/core/player/playerControllerMethods-21-pipoca-audio.js` (no patch) e `assets/libs/pipoca-audio/`
+    (fonte em `fonte/`, licenças em `licencas/`). Usa as bibliotecas mediabunny e @mediabunny/ac3, dts, truehd e
+    aac-encoder (MPL-2.0; codecs do FFmpeg/libavcodec, LGPL-2.1). A ideia veio do fork NuvioWeb
+    (https://gitea.com/moon_light/NuvioWeb, GPL-3.0).
+    Para diagnóstico: no console aparecem linhas "[Pipoca áudio]"; `localStorage["pipoca.audio.forcar"]="1"` força a conversão.
 - Não é um app oficial hospedado pelo Nuvio; todo o crédito é dos autores do projeto.

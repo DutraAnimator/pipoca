@@ -83,6 +83,212 @@ index 963d258..e756284 100644
      current === "detail" ? { replaceHistory: true } : undefined
    );
    return true;
+diff --git a/js/core/player/playerController.js b/js/core/player/playerController.js
+index b18976c..b4840ba 100644
+--- a/js/core/player/playerController.js
++++ b/js/core/player/playerController.js
+@@ -50,6 +50,7 @@ import { createPlayerControllerMethods17 } from "./playerControllerMethods-17-sa
+ import { createPlayerControllerMethods18 } from "./playerControllerMethods-18-play.js";
+ import { createPlayerControllerMethods19 } from "./playerControllerMethods-19-pause.js";
+ import { createPlayerControllerMethods20 } from "./playerControllerMethods-20-flush-progress.js";
++import { createPlayerControllerMethods21 } from "./playerControllerMethods-21-pipoca-audio.js";
+ 
+ export {
+   createPlayerControllerMethods01,
+@@ -408,6 +409,7 @@ export const PlayerController = {
+   ...createPlayerControllerMethods18(),
+   ...createPlayerControllerMethods19(),
+   ...createPlayerControllerMethods20(),
++  ...createPlayerControllerMethods21(),
+   ...createWebOsDtsAudioMethods(),
+   ...createTizenDtsAudioMethods(),
+   ...createWebOsExactSeekMethods()
+diff --git a/js/core/player/playerControllerMethods-12-get-playback-engine-candidates.js b/js/core/player/playerControllerMethods-12-get-playback-engine-candidates.js
+index 2a01b16..9543382 100644
+--- a/js/core/player/playerControllerMethods-12-get-playback-engine-candidates.js
++++ b/js/core/player/playerControllerMethods-12-get-playback-engine-candidates.js
+@@ -227,6 +227,7 @@ export function createPlayerControllerMethods12() {
+       this.dashInstance = null;
+     },
+     teardownAdaptiveInstances() {
++      this.teardownMseAudio?.();
+       this.teardownHlsInstance();
+       this.teardownDashInstance();
+       if (!this.isUsingAvPlay()) {
+diff --git a/js/core/player/playerControllerMethods-18-play.js b/js/core/player/playerControllerMethods-18-play.js
+index 798817e..4964ea3 100644
+--- a/js/core/player/playerControllerMethods-18-play.js
++++ b/js/core/player/playerControllerMethods-18-play.js
+@@ -558,7 +558,14 @@ export function createPlayerControllerMethods18() {
+               return;
+             }
+           } else {
+-            this.applyNativeSource(playbackUrl, sourceType || null, "native-file");
++            // Pipoca: no navegador, converte áudio AC-3/E-AC-3/DTS/TrueHD (senão toca mudo).
++            const pipocaAudio = await this.tryStartPipocaAudio?.(playbackUrl, playToken);
++            if (!this.isPlaybackRequestActive(playToken, playbackUrl)) {
++              return;
++            }
++            if (!pipocaAudio) {
++              this.applyNativeSource(playbackUrl, sourceType || null, "native-file");
++            }
+           }
+           this.attemptVideoPlay({
+             warningLabel: "Playback start rejected",
+diff --git a/js/core/player/playerControllerMethods-21-pipoca-audio.js b/js/core/player/playerControllerMethods-21-pipoca-audio.js
+new file mode 100644
+index 0000000..e63f967
+--- /dev/null
++++ b/js/core/player/playerControllerMethods-21-pipoca-audio.js
+@@ -0,0 +1,148 @@
++// Pipoca: som no navegador (Tesla) para arquivos com áudio AC-3, E-AC-3, DTS ou
++// TrueHD. O navegador toca o vídeo mudo; aqui o arquivo é lido por partes, o
++// áudio é convertido em WebAssembly e tudo entra no <video> por MSE.
++// A biblioteca (assets/libs/pipoca-audio) só é baixada no navegador e só quando
++// um filme é aberto. Se o servidor do arquivo não permitir (CORS) ou algo falhar,
++// o filme toca como antes.
++import * as internals from "./playerController.js";
++
++const LIB_PATH = "assets/libs/pipoca-audio/audio-compat.js";
++let libPromise = null;
++function loadPipocaAudioLib() {
++  if (!libPromise) {
++    const href = new URL(LIB_PATH, document.baseURI).href;
++    // import() montado em tempo de execução: o empacotador não mexe nele.
++    const dynamicImport = new Function("u", "return import(u)");
++    libPromise = dynamicImport(href).catch((error) => {
++      libPromise = null;
++      throw error;
++    });
++  }
++  return libPromise;
++}
++
++export function createPlayerControllerMethods21() {
++  const { Platform } = internals;
++
++  return {
++    canUsePipocaAudio() {
++      return (
++        Platform.isBrowser() &&
++        typeof globalThis.MediaSource === "function" &&
++        typeof globalThis.WebAssembly === "object" &&
++        typeof globalThis.ReadableStream === "function"
++      );
++    },
++    /** Resolve true quando a sessão assumiu o <video>; false para tocar direto. */
++    async tryStartPipocaAudio(url, playToken) {
++      this.teardownMseAudio();
++      const target = String(url || "").trim();
++      if (!this.canUsePipocaAudio() || !/^https?:\/\//i.test(target) || this.currentClearKeys) {
++        return false;
++      }
++      this.pipocaAudioSkip ||= new Map();
++      if (this.pipocaAudioSkip.has(target)) {
++        return false;
++      }
++      let lib;
++      try {
++        lib = await loadPipocaAudioLib();
++      } catch (error) {
++        console.warn("[Pipoca áudio] não carregou a biblioteca:", error?.message || error);
++        return false;
++      }
++      if (!lib.browserMayNeedConversion()) {
++        return false;
++      }
++      const result = await lib.probe(target, { timeoutMs: 12000 });
++      if (!this.isPlaybackRequestActive(playToken)) {
++        if (result.convert) result.probe.input.dispose();
++        return false;
++      }
++      if (!result.convert) {
++        console.info("[Pipoca áudio] toca direto:", result.reason);
++        if (!/tempo esgotado/.test(String(result.reason))) this.pipocaAudioSkip.set(target, result.reason);
++        return false;
++      }
++      const session = new lib.Session(this.video, result.probe, {
++        onFatal: (error) => this.handlePipocaAudioFatal(session, error)
++      });
++      this.mseAudioSession = session;
++      try {
++        await session.attach(0);
++      } catch (error) {
++        console.warn("[Pipoca áudio] não abriu:", error?.message || error);
++        session.close();
++        if (this.mseAudioSession === session) this.mseAudioSession = null;
++        this.pipocaAudioSkip.set(target, String(error?.message || error));
++        return false;
++      }
++      if (this.mseAudioSession !== session || !this.isPlaybackRequestActive(playToken)) {
++        session.close();
++        return false;
++      }
++      this.playbackEngine = "native-file";
++      this.emitVideoEvent("msetrackschanged", { playbackEngine: this.playbackEngine });
++      return true;
++    },
++    // Falha no meio do filme: volta a tocar o arquivo direto, do mesmo ponto.
++    handlePipocaAudioFatal(session, error) {
++      if (this.mseAudioSession !== session) {
++        return;
++      }
++      console.warn("[Pipoca áudio] desistiu, tocando direto:", error?.message || error);
++      const video = this.video;
++      const position = Number(video?.currentTime) || 0;
++      const wasPlaying = Boolean(video) && !video.paused;
++      this.pipocaAudioSkip?.set(session.url, String(error?.message || error));
++      session.close();
++      this.mseAudioSession = null;
++      if (!video) {
++        return;
++      }
++      this.applyNativeSource(session.url, null, "native-file");
++      video.addEventListener(
++        "loadedmetadata",
++        () => {
++          if (position > 0) video.currentTime = position;
++          if (wasPlaying) void video.play?.().catch(() => {});
++        },
++        { once: true }
++      );
++      this.emitVideoEvent("msetrackschanged", { playbackEngine: this.playbackEngine });
++    },
++    getMseAudioTracks() {
++      return this.mseAudioSession?.tracks || [];
++    },
++    getSelectedMseAudioTrackIndex() {
++      const session = this.mseAudioSession;
++      return session ? session.selectedIndex : -1;
++    },
++    setMseAudioTrack(index) {
++      const session = this.mseAudioSession;
++      const track = session?.tracks?.[Number(index)];
++      if (!track || track.mode === "unsupported") {
++        return false;
++      }
++      if (track.index === session.selectedIndex) {
++        return true;
++      }
++      const video = this.video;
++      const wasPlaying = Boolean(video) && !video.paused;
++      session.selectAudio(track.index).then(
++        () => {
++          if (this.mseAudioSession !== session) return;
++          if (wasPlaying && video?.paused) void video.play?.().catch(() => {});
++          this.emitVideoEvent("msetrackschanged", { playbackEngine: this.playbackEngine });
++        },
++        (error) => console.warn("[Pipoca áudio] troca de faixa:", error?.message || error)
++      );
++      return true;
++    },
++    teardownMseAudio() {
++      const session = this.mseAudioSession;
++      this.mseAudioSession = null;
++      session?.close();
++    }
++  };
++}
 diff --git a/js/ui/navigation/focusEngine.js b/js/ui/navigation/focusEngine.js
 index e402bd2..3b072e6 100644
 --- a/js/ui/navigation/focusEngine.js
@@ -136,3 +342,120 @@ index e402bd2..3b072e6 100644
        return;
      }
      const target = this.getPointerFocusable(event);
+diff --git a/js/ui/screens/player/playerScreenMethods-27-bind-video-events.js b/js/ui/screens/player/playerScreenMethods-27-bind-video-events.js
+index 9b68705..adb1b56 100644
+--- a/js/ui/screens/player/playerScreenMethods-27-bind-video-events.js
++++ b/js/ui/screens/player/playerScreenMethods-27-bind-video-events.js
+@@ -81,6 +81,7 @@ export function createPlayerScreenMethods27() {
+           }
+         ],
+         ["avplaytrackschanged", onTrackListChanged],
++        ["msetrackschanged", onTrackListChanged],
+         ["avplaysubtitlechange", onAvPlaySubtitleChange],
+         ["webosaudiotrackselectionchanged", onWebOsAudioTrackSelectionChanged],
+         [
+diff --git a/js/ui/screens/player/playerScreenMethods-39-refresh-track-dialogs.js b/js/ui/screens/player/playerScreenMethods-39-refresh-track-dialogs.js
+index d247d4c..83b3f78 100644
+--- a/js/ui/screens/player/playerScreenMethods-39-refresh-track-dialogs.js
++++ b/js/ui/screens/player/playerScreenMethods-39-refresh-track-dialogs.js
+@@ -135,6 +135,7 @@ export function createPlayerScreenMethods39() {
+         .join("||");
+     },
+     hasAudioTracksAvailable({ includeImplicit = true } = {}) {
++      const mseCount = typeof PlayerController.getMseAudioTracks === "function" ? PlayerController.getMseAudioTracks().length : 0;
+       let dashCount = 0;
+       try {
+         dashCount = typeof PlayerController.getDashAudioTracks === "function" ? PlayerController.getDashAudioTracks().length : 0;
+@@ -163,6 +164,7 @@ export function createPlayerScreenMethods39() {
+         nativeCount = 0;
+       }
+       const hasConcreteAudioTracks =
++        mseCount > 0 ||
+         dashCount > 0 ||
+         avplayCount > 0 ||
+         hlsCount > 0 ||
+diff --git a/js/ui/screens/player/playerScreenMethods-47-sync-track-state.js b/js/ui/screens/player/playerScreenMethods-47-sync-track-state.js
+index cedebc2..5e59f14 100644
+--- a/js/ui/screens/player/playerScreenMethods-47-sync-track-state.js
++++ b/js/ui/screens/player/playerScreenMethods-47-sync-track-state.js
+@@ -10,6 +10,7 @@ export function createPlayerScreenMethods47() {
+       const dashAudioTracks = typeof PlayerController.getDashAudioTracks === "function" ? PlayerController.getDashAudioTracks() : [];
+       const dashSubtitleTracks = typeof PlayerController.getDashTextTracks === "function" ? PlayerController.getDashTextTracks() : [];
+       const avplayAudioTracks = typeof PlayerController.getAvPlayAudioTracks === "function" ? PlayerController.getAvPlayAudioTracks() : [];
++      const mseAudioTracks = typeof PlayerController.getMseAudioTracks === "function" ? PlayerController.getMseAudioTracks() : [];
+       const avplaySubtitleTracks =
+         typeof PlayerController.getAvPlaySubtitleTracks === "function" ? PlayerController.getAvPlaySubtitleTracks() : [];
+       const selectedEmbeddedSubtitleTrack =
+@@ -58,6 +59,13 @@ export function createPlayerScreenMethods47() {
+         this.selectedSubtitleTrackIndex = textTracks.findIndex((track) => track?.mode && track.mode !== "disabled");
+       }
+ 
++      if (mseAudioTracks.length) {
++        const selectedMseAudioTrack = PlayerController.getSelectedMseAudioTrackIndex();
++        this.selectedAudioTrackIndex = selectedMseAudioTrack >= 0 ? selectedMseAudioTrack : 0;
++        this.invalidateTrackDialogCaches();
++        return;
++      }
++
+       if (avplayAudioTracks.length) {
+         const selectedAvPlayAudioTrack =
+           typeof PlayerController.getSelectedAvPlayAudioTrackIndex === "function"
+diff --git a/js/ui/screens/player/playerScreenMethods-60-get-audio-entries.js b/js/ui/screens/player/playerScreenMethods-60-get-audio-entries.js
+index 447f767..031e015 100644
+--- a/js/ui/screens/player/playerScreenMethods-60-get-audio-entries.js
++++ b/js/ui/screens/player/playerScreenMethods-60-get-audio-entries.js
+@@ -19,8 +19,29 @@ export function createPlayerScreenMethods60() {
+         return cachedEntries;
+       }
+       const avplayAudioTracks = typeof PlayerController.getAvPlayAudioTracks === "function" ? PlayerController.getAvPlayAudioTracks() : [];
++      const mseAudioTracks = typeof PlayerController.getMseAudioTracks === "function" ? PlayerController.getMseAudioTracks() : [];
+       let entries = [];
+-      if (avplayAudioTracks.length) {
++      if (mseAudioTracks.length) {
++        // Pipoca: faixas lidas do arquivo no navegador; as convertidas também tocam.
++        const selectedMseAudioTrack = PlayerController.getSelectedMseAudioTrackIndex();
++        entries = mseAudioTracks.map((track, index) => {
++          const display = formatAudioTrackDisplay(track, index);
++          const playable = track.mode !== "unsupported";
++          return {
++            id: `audio-mse-${index}`,
++            label: display.label,
++            secondary: display.secondary,
++            languageText: display.languageText,
++            metadata: display.metadata,
++            selected: index === selectedMseAudioTrack,
++            supported: playable,
++            canTryAudioConversion: false,
++            unsupportedReason: playable ? null : "codec",
++            mseAudioTrackIndex: index,
++            track: { ...track, supported: playable, unsupportedReason: playable ? null : "codec" }
++          };
++        });
++      } else if (avplayAudioTracks.length) {
+         const selectedAvPlayAudioTrack =
+           typeof PlayerController.getSelectedAvPlayAudioTrackIndex === "function"
+             ? PlayerController.getSelectedAvPlayAudioTrackIndex()
+diff --git a/js/ui/screens/player/playerScreenMethods-61-apply-audio-track.js b/js/ui/screens/player/playerScreenMethods-61-apply-audio-track.js
+index 0b84b6d..e565cb7 100644
+--- a/js/ui/screens/player/playerScreenMethods-61-apply-audio-track.js
++++ b/js/ui/screens/player/playerScreenMethods-61-apply-audio-track.js
+@@ -60,6 +60,19 @@ export function createPlayerScreenMethods61() {
+         return;
+       }
+ 
++      if (Number.isFinite(selectedEntry.mseAudioTrackIndex)) {
++        const applied = PlayerController.setMseAudioTrack(selectedEntry.mseAudioTrackIndex);
++        if (applied) {
++          this.selectedAudioTrackIndex = selectedEntry.mseAudioTrackIndex;
++          if (rememberSelection) {
++            this.rememberAudioTrackSelection(this.getAudioTrackPreference(selectedEntry));
++          }
++          this.invalidateTrackDialogCaches();
++          this.refreshTrackDialogs();
++        }
++        return;
++      }
++
+       if (Number.isFinite(selectedEntry.avplayAudioTrackIndex)) {
+         // A supported AVPlay track replaces a pending Tizen DTS/TrueHD conversion.
+         PlayerController.stopTizenDtsAudioTranscode?.();
