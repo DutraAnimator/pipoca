@@ -471,16 +471,27 @@ export class Session {
     this.startRun(Math.max(0, startTime || 0));
   }
 
+  /** A faixa escolhida, contando uma troca que ainda está carregando. */
+  get currentIndex() {
+    return this.pendingIndex ?? this.selectedIndex;
+  }
+
   /** Troca a faixa de áudio, continuando do ponto atual. */
   async selectAudio(index) {
-    if (this.closed || index === this.selectedIndex) return index === this.selectedIndex;
-    const audio = await this.prepareAudio(index);
     if (this.closed) return false;
-    this.selectedIndex = index;
-    this.audio = audio;
-    log("faixa de áudio", index, audio.info.codec, audio.info.language);
-    this.startRun(this.video.currentTime || 0, { reset: true });
-    return true;
+    if (index === this.currentIndex) return true;
+    this.pendingIndex = index;
+    try {
+      const audio = await this.prepareAudio(index);
+      if (this.closed || this.pendingIndex !== index) return false;
+      this.selectedIndex = index;
+      this.audio = audio;
+      log("faixa de áudio", index, audio.info.codec, audio.info.language);
+      this.startRun(this.video.currentTime || 0, { reset: true });
+      return true;
+    } finally {
+      if (this.pendingIndex === index) this.pendingIndex = null;
+    }
   }
 
   close() {

@@ -137,7 +137,7 @@ index 798817e..4964ea3 100644
              warningLabel: "Playback start rejected",
 diff --git a/js/core/player/playerControllerMethods-21-pipoca-audio.js b/js/core/player/playerControllerMethods-21-pipoca-audio.js
 new file mode 100644
-index 0000000..e63f967
+index 0000000..533c572
 --- /dev/null
 +++ b/js/core/player/playerControllerMethods-21-pipoca-audio.js
 @@ -0,0 +1,148 @@
@@ -259,7 +259,7 @@ index 0000000..e63f967
 +    },
 +    getSelectedMseAudioTrackIndex() {
 +      const session = this.mseAudioSession;
-+      return session ? session.selectedIndex : -1;
++      return session ? (session.currentIndex ?? session.selectedIndex) : -1;
 +    },
 +    setMseAudioTrack(index) {
 +      const session = this.mseAudioSession;
@@ -267,7 +267,7 @@ index 0000000..e63f967
 +      if (!track || track.mode === "unsupported") {
 +        return false;
 +      }
-+      if (track.index === session.selectedIndex) {
++      if (track.index === (session.currentIndex ?? session.selectedIndex)) {
 +        return true;
 +      }
 +      const video = this.video;
