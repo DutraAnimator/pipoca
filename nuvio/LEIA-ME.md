@@ -18,4 +18,6 @@ hospedado aqui para abrir no navegador do carro e do celular, junto com o Pipoca
     aac-encoder (MPL-2.0; codecs do FFmpeg/libavcodec, LGPL-2.1). A ideia veio do fork NuvioWeb
     (https://gitea.com/moon_light/NuvioWeb, GPL-3.0).
     Para diagnóstico: no console aparecem linhas "[Pipoca áudio]"; `localStorage["pipoca.audio.forcar"]="1"` força a conversão.
+  - **no celular**, a tela é desenhada como uma TV de 1600 px reduzida, com o celular deitado; em pé aparece "Vire o celular de lado"
+    (script e estilo no começo do `index.html`).
 - Não é um app oficial hospedado pelo Nuvio; todo o crédito é dos autores do projeto.
