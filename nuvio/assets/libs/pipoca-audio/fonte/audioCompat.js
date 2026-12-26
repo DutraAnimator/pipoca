@@ -632,7 +632,9 @@ export class Session {
           bitrate: OUT_BITRATE[this.p.outputCodec] || 160000,
           transform: { numberOfChannels: 2, sampleRate: 48000 }
         });
-    output.addAudioTrack(audioSource, audio.info.language ? { languageCode: audio.info.language } : {});
+    // O MP4 só aceita idioma de 3 letras (eng, por); MKV às vezes traz "en", "pt-BR".
+    const lang = /^[a-z]{3}$/.test(audio.info.language) ? audio.info.language : null;
+    output.addAudioTrack(audioSource, lang ? { languageCode: lang } : {});
     await output.start();
     output.getMimeType().then(
       (mime) => {
