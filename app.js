@@ -505,6 +505,20 @@ function voltaTela() {
 const BOTAO_VOLTA = () => pilhaTelas.length ? '<button class="fechar volta" id="fVolta" aria-label="Voltar"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>' : '';
 $('fundo').addEventListener('click', e => { if (e.target === $('fundo')) fecha(); });
 
+// País de origem: a bandeira (imagem, para aparecer em qualquer navegador) e, se for um só, o nome.
+const nomesPais = (() => { try { return new Intl.DisplayNames(['pt-BR'], { type: 'region' }); } catch (e) { return null; } })();
+function paisesDe(d) {
+  const origem = Array.isArray(d.origin_country) && d.origin_country.length ? d.origin_country
+    : (d.production_countries || []).map(p => p.iso_3166_1);
+  return [...new Set(origem.filter(c => /^[A-Z]{2}$/.test(c || '')))].slice(0, 3);
+}
+function bandeirasHTML(d) {
+  const paises = paisesDe(d);
+  if (!paises.length) return '';
+  const nome = c => { try { return nomesPais?.of(c) || c; } catch (e) { return c; } };
+  const imgs = paises.map(c => `<img class="bandeira" src="bandeiras/${c.toLowerCase()}.svg" alt="${esc(nome(c))}" title="${esc(nome(c))}" loading="lazy">`).join('');
+  return `<span class="bandeiras">${imgs}${paises.length === 1 ? ' ' + esc(nome(paises[0])) : ''}</span>`;
+}
 const duracao = d => {
   if (d.runtime) { const h = Math.floor(d.runtime / 60), m = d.runtime % 60; return h ? `${h}h${String(m).padStart(2, '0')}` : `${m} min`; }
   if (d.number_of_seasons) return d.number_of_seasons + (d.number_of_seasons > 1 ? ' temporadas' : ' temporada');
@@ -570,7 +584,10 @@ async function carregaDetalhes(x) {
     if (!x.fundo && n.fundo) { x.fundo = n.fundo; $('fCapa').firstElementChild.outerHTML = capaHTML(x, 'w500', true); }
     if (!x.orig) x.orig = n.orig;
     if (!x.nota) x.nota = n.nota;
-    $('fMeta').innerHTML = [x.ano, duracao(d), tipo(x), nota10(x.nota)].filter(Boolean).map(esc).join(' · ');
+    const partesMeta = [x.ano, duracao(d), tipo(x), nota10(x.nota)].filter(Boolean).map(v => esc(String(v)));
+    const bandeiras = bandeirasHTML(d);
+    if (bandeiras) partesMeta.splice(x.ano ? 1 : 0, 0, bandeiras);
+    $('fMeta').innerHTML = partesMeta.join(' · ');
     $('fOrig').textContent = x.orig && x.orig !== x.titulo ? 'Título original: ' + x.orig : '';
     $('fTags').innerHTML = (d.genres || []).map(g => `<span>${esc(g.name)}</span>`).join('');
     const sin = d.overview;
