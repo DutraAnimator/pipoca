@@ -48,7 +48,7 @@ export function tocavel(fonte = {}) {
 }
 
 /** A nota de uma fonte, ou null para nunca escolher. */
-export function nota(fonte = {}, { tocaHevc = navegadorTocaHevc(), noNavegador = true } = {}) {
+export function nota(fonte = {}, { tocaHevc = navegadorTocaHevc(), noNavegador = true, telaPequena = false } = {}) {
   if (!tocavel(fonte)) return null;
   const texto = textoDa(fonte);
   const baixo = texto.toLowerCase();
@@ -67,6 +67,8 @@ export function nota(fonte = {}, { tocaHevc = navegadorTocaHevc(), noNavegador =
   else if (tem(/1440p/)) resolucao = 3;
   else if (tem(/1080p/)) resolucao = 2;
   else if (tem(/720p/)) resolucao = 1;
+  // No celular o 4K não aparece na tela e demora mais para abrir: 1080p primeiro.
+  if (telaPequena && resolucao > 2) resolucao = 1.5;
 
   let qualidade = 1;
   if (tem(/remux/)) qualidade = 5;

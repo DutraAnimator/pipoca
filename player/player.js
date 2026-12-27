@@ -4,7 +4,7 @@
 // Endereço: player/?tipo=movie|series&id=tt…[&s=3&e=6][&pos=ms][&nome=…][&ep=…][&fundo=…]
 
 import * as conta from './conta.js';
-import { buscarFontes, buscarLegendas } from './addons.js';
+import { buscarFontes, buscarLegendas, comPrazo } from './addons.js';
 import { ordenar, resumo } from './escolha.js';
 import { ordenarLegendas, nomeIdioma, idioma, baixarLegenda, falasEm, htmlDaFala } from './legendas.js';
 
@@ -205,12 +205,14 @@ async function abrirFonteJa(i, inicioSeg, { motivo = '' } = {}) {
       // para escolher entre várias faixas (o navegador sozinho não deixa).
       const reembalar = safari && ehMkv(fonte);
       if (reembalar || L.browserMayNeedConversion() || !('audioTracks' in video)) {
+        fase(i, 'lendo o arquivo');
         const r = await L.probe(fonte.url, { timeoutMs: 12000, multiplas: true, sempre: reembalar });
         if (meu !== pedido) {
           if (r.convert) r.probe.input.dispose();
           throw new Desistiu();
         }
         if (r.convert) {
+          fase(i, 'preparando o som');
           const s = new L.Session(video, r.probe, { onFatal: (e) => falhaSessao(s, e) });
           sessao = s;
           await s.attach(inicioSeg);
@@ -238,11 +240,21 @@ async function abrirFonteJa(i, inicioSeg, { motivo = '' } = {}) {
       }, { once: true });
     }
   }
+  fase(i, 'carregando o começo');
   await esperarComecar(meu);
   if (meu !== pedido) throw new Desistiu();
   $('espera').hidden = true;
   return true;
 }
+
+/** Mostra em que parte da abertura a fonte está (antes de o filme começar). */
+function fase(i, oQue) {
+  if (!comecou) $('statusTxt').textContent = `Abrindo a fonte ${i + 1} de ${fontes.length}: ${oQue}…`;
+}
+
+// Uma fonte que demora demais, ou que a pessoa manda pular, dá lugar à próxima.
+const PRAZO_FONTE = 45000;
+let pularAtual = null;
 
 /** Tenta a fonte i e, se não começar, as seguintes (até 6 no total). */
 async function tocarAPartirDe(i, inicioSeg, { limite = 6 } = {}) {
@@ -250,7 +262,25 @@ async function tocarAPartirDe(i, inicioSeg, { limite = 6 } = {}) {
   let motivo = '';
   for (let j = i; j < ultimo; j += 1) {
     try {
-      await abrirFonte(j, inicioSeg, { motivo });
+      const tentativa = abrirFonte(j, inicioSeg, { motivo });
+      tentativa.catch(() => {});
+      const pulo = new Promise((_, rej) => (pularAtual = () => rej(new Error('pulada'))));
+      pulo.catch(() => {});
+      try {
+        await Promise.race([comPrazo(tentativa, PRAZO_FONTE, 'demorou demais para abrir'), pulo]);
+      } catch (e) {
+        if (e instanceof Desistiu) throw e;
+        // Cancela a tentativa que ficou para trás.
+        pedido += 1;
+        fecharSessao();
+        video.removeAttribute('src');
+        try {
+          video.load();
+        } catch (_) {}
+        throw e;
+      } finally {
+        pularAtual = null;
+      }
       comecou = true;
       mostrarPlayer();
       return true;
@@ -919,7 +949,8 @@ async function comecar() {
       videoId,
       aoChegar: (n) => status(`Procurando fontes… ${n} até agora`)
     });
-    fontes = ordenar(todas);
+    const telaPequena = Math.min(screen.width || 9999, screen.height || 9999) < 600 || /iPhone|Android.+Mobile/.test(navigator.userAgent);
+    fontes = ordenar(todas, { telaPequena });
     if (!fontes.length) {
       if (P.has('seguinte') && serie && episodio > 1) {
         // Acabou a temporada? Tenta o primeiro da seguinte.
@@ -940,7 +971,7 @@ async function comecar() {
       return;
     }
     status(`${fontes.length} fontes. Abrindo a melhor…`, { detalhe: inicioMs ? `Continuando de ${hora(inicioMs / 1000)}` : '' });
-    acoesAbertura([['Ver as fontes', () => abrirPainel('fontes')], ['Voltar ao Pipoca', voltar]]);
+    acoesAbertura([['Pular esta fonte', () => pularAtual?.()], ['Ver as fontes', () => abrirPainel('fontes')], ['Voltar ao Pipoca', voltar]]);
     await tocarAPartirDe(0, inicioMs / 1000);
   } catch (e) {
     console.error('[Pipoca Player]', e);
