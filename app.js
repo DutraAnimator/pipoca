@@ -1071,6 +1071,20 @@ function voltouDoNuvio() {
 // No iPhone o Nuvio é o app de verdade: o botão abre o título nele (nuvio://).
 // O Nuvio do navegador fica como segunda opção, para quem ainda não tem o app.
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+// Tesla: o navegador do carro só esconde a barra de endereço quando a página é aberta pelo
+// link de saída do YouTube (youtube.com/redirect). O botão "Tela cheia" faz esse caminho.
+(() => {
+  const b = $('telaCheia');
+  if (!b) return;
+  const tesla = /Tesla\//.test(navigator.userAgent) || /[?&]tesla=1/.test(location.search);
+  const comBarra = () => (screen.height || 0) - window.innerHeight > 60;
+  const ver = () => { b.hidden = !(tesla && comBarra()); };
+  ver();
+  window.addEventListener('resize', ver);
+  b.onclick = () => {
+    location.href = 'https://www.youtube.com/redirect?q=' + encodeURIComponent(new URL('./', location.href).href);
+  };
+})();
 function linkApp(midia, id) {
   return `nuvio://meta?type=${midia === 'tv' ? 'series' : 'movie'}&id=${encodeURIComponent(id)}`;
 }
