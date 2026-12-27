@@ -516,7 +516,7 @@ function bandeirasHTML(d) {
   const paises = paisesDe(d);
   if (!paises.length) return '';
   const nome = c => { try { return nomesPais?.of(c) || c; } catch (e) { return c; } };
-  const imgs = paises.map(c => `<img class="bandeira" src="bandeiras/${c.toLowerCase()}.svg" alt="${esc(nome(c))}" title="${esc(nome(c))}" loading="lazy">`).join('');
+  const imgs = paises.map(c => `<img class="bandeira" src="bandeiras/${c.toLowerCase()}.svg" width="20" height="15" alt="${esc(nome(c))}" title="${esc(nome(c))}" loading="lazy">`).join('');
   return `<span class="bandeiras">${imgs}${paises.length === 1 ? ' ' + esc(nome(paises[0])) : ''}</span>`;
 }
 const duracao = d => {

@@ -40,6 +40,10 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
 .btn:hover,.btn:focus-visible{background:rgba(255,255,255,.22);outline:none}
 .btn.forte:hover{filter:brightness(1.1);background:var(--quero)}
 @keyframes gira{to{transform:rotate(360deg)}}
+#login{display:grid;gap:10px;margin-top:1.2em;max-width:420px}
+#login input{font:inherit;font-size:16px;padding:13px 14px;border-radius:12px;border:1px solid rgba(255,255,255,.18);background:rgba(0,0,0,.45);color:#fff;outline:none}
+#login input:focus{border-color:var(--quero)}
+#lErro{margin:0;color:var(--quero);font-weight:600;min-height:1.2em}
 
 /* Controles */
 #controles{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;opacity:1;transition:opacity .25s;pointer-events:none}
@@ -136,6 +140,12 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
     <p class="ep" id="cSub"></p>
     <div id="status"><span class="roda"></span><span id="statusTxt">Abrindo…</span></div>
     <p id="detalhe"></p>
+    <form id="login" hidden autocomplete="on">
+      <input id="lEmail" type="email" name="email" autocomplete="username" inputmode="email" placeholder="E-mail da conta do Nuvio" required>
+      <input id="lSenha" type="password" name="password" autocomplete="current-password" placeholder="Senha" required>
+      <button class="btn forte" type="submit">Entrar</button>
+      <p id="lErro"></p>
+    </form>
     <div class="acoes" id="cAcoes"></div>
   </div>
 

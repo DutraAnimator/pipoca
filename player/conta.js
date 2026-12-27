@@ -52,6 +52,23 @@ export async function token() {
   return s.access_token;
 }
 
+/** Entra com o e-mail e a senha da conta do Nuvio (vale também para o Nuvio do navegador). */
+export async function entrarComEmail(email, senha) {
+  const cfg = await config();
+  const r = await fetch(cfg.url + '/auth/v1/token?grant_type=password', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', apikey: cfg.chave },
+    body: JSON.stringify({ email: String(email).trim(), password: senha })
+  });
+  const s = await r.json().catch(() => ({}));
+  if (!r.ok || !s.access_token) {
+    throw new Error(r.status === 400 || r.status === 401 ? 'E-mail ou senha não conferem.' : 'O Nuvio não respondeu. Tente de novo.');
+  }
+  localStorage.setItem('access_token', s.access_token);
+  if (s.refresh_token) localStorage.setItem('refresh_token', s.refresh_token);
+  localStorage.removeItem('is_anonymous_session');
+}
+
 export function perfil() {
   try {
     return Number(JSON.parse(localStorage.getItem('activeProfileId') || '"1"')) || 1;

@@ -117,7 +117,10 @@ function lib() {
   }
   return libPromessa;
 }
-const podeConverter = typeof MediaSource === 'function' && typeof WebAssembly === 'object' && typeof ReadableStream === 'function';
+const podeConverter = (typeof MediaSource === 'function' || typeof window.ManagedMediaSource === 'function') && typeof WebAssembly === 'object' && typeof ReadableStream === 'function';
+// Safari (Mac, iPhone, iPad) não abre MKV sozinho: o Pipoca reembala o arquivo enquanto toca.
+const safari = /Apple/.test(navigator.vendor || '');
+const ehMkv = (f) => /\.mkv(\b|$)/i.test(String(f?.behaviorHints?.filename || '') + ' ' + String(f?.url || '').split('?')[0]) || /📁[^\n]*\.mkv/i.test(String(f?.description || ''));
 const semConversao = new Set();
 
 function fecharSessao() {
@@ -200,8 +203,9 @@ async function abrirFonteJa(i, inicioSeg, { motivo = '' } = {}) {
       const L = await lib();
       // Lê o cabeçalho do arquivo quando o áudio pode precisar de conversão, ou para dar
       // para escolher entre várias faixas (o navegador sozinho não deixa).
-      if (L.browserMayNeedConversion() || !('audioTracks' in video)) {
-        const r = await L.probe(fonte.url, { timeoutMs: 12000, multiplas: true });
+      const reembalar = safari && ehMkv(fonte);
+      if (reembalar || L.browserMayNeedConversion() || !('audioTracks' in video)) {
+        const r = await L.probe(fonte.url, { timeoutMs: 12000, multiplas: true, sempre: reembalar });
         if (meu !== pedido) {
           if (r.convert) r.probe.input.dispose();
           throw new Desistiu();
@@ -833,7 +837,28 @@ video.addEventListener('ended', async () => {
   }, 1000);
 });
 
-// ---------- Entrar na conta do Nuvio (o login do Nuvio do navegador, numa aba ao lado)
+// ---------- Entrar na conta do Nuvio: aqui mesmo (e-mail e senha), ou pelo site do Nuvio numa aba ao lado
+function mostrarLogin() {
+  const f = $('login');
+  f.hidden = false;
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const botao = f.querySelector('button');
+    botao.disabled = true;
+    $('lErro').textContent = '';
+    try {
+      await conta.entrarComEmail($('lEmail').value, $('lSenha').value);
+      $('lSenha').value = '';
+      f.hidden = true;
+      esperandoLogin = false;
+      comecar();
+    } catch (erro) {
+      $('lErro').textContent = erro.message;
+    } finally {
+      botao.disabled = false;
+    }
+  };
+}
 function entrarNoNuvio() {
   const aba = window.open('../nuvio/', '_blank');
   if (!aba) location.assign('../nuvio/');
@@ -867,11 +892,12 @@ async function comecar() {
   }
   try {
     if (!(await conta.token())) {
-      status('Este navegador ainda não entrou na conta do Nuvio.', {
+      status('Entre com a sua conta do Nuvio', {
         parado: true,
-        detalhe: 'Entre uma vez com o mesmo e-mail e senha do app do Nuvio. O Pipoca Player usa os add-ons e o Continuar dessa conta. Quando você entrar, o filme começa aqui sozinho.'
+        detalhe: 'Uma vez só neste aparelho, com o mesmo e-mail e senha do app do Nuvio. O Pipoca Player usa os add-ons e o Continuar dessa conta.'
       });
-      acoesAbertura([['Entrar no Nuvio', entrarNoNuvio, true], ['Voltar ao Pipoca', voltar]]);
+      mostrarLogin();
+      acoesAbertura([['Entrar pelo site do Nuvio', entrarNoNuvio], ['Voltar ao Pipoca', voltar]]);
       esperarLogin();
       return;
     }

@@ -60,9 +60,16 @@ function once(key, loader) {
 const loadDecoder = (codec) => (pluginFor(codec) ? once(`dec:${pluginFor(codec)}`, WASM_DECODERS[pluginFor(codec)]) : Promise.resolve());
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+// iPhone e iPad (iOS 17.1+) não têm MediaSource, só ManagedMediaSource: serve igual.
+function classeMSE() {
+  if (typeof MediaSource !== "undefined") return MediaSource;
+  if (typeof ManagedMediaSource !== "undefined") return ManagedMediaSource; // eslint-disable-line no-undef
+  return null;
+}
 function mse(type) {
   try {
-    return typeof MediaSource !== "undefined" && MediaSource.isTypeSupported(type);
+    const MS = classeMSE();
+    return Boolean(MS) && MS.isTypeSupported(type);
   } catch (_) {
     return false;
   }
@@ -328,8 +335,8 @@ export function browserMayNeedConversion() {
  * Lê o cabeçalho do arquivo e decide.
  * Resolve com { convert: false, reason } ou { convert: true, probe }.
  */
-export async function probe(url, { timeoutMs = 12000, multiplas = false } = {}) {
-  if (typeof MediaSource === "undefined" || typeof WebAssembly === "undefined") {
+export async function probe(url, { timeoutMs = 12000, multiplas = false, sempre = false } = {}) {
+  if (!classeMSE() || typeof WebAssembly === "undefined") {
     return { convert: false, reason: "navegador sem MSE ou WebAssembly" };
   }
   const state = { probing: true, everRead: false, lastBytes: Date.now() };
@@ -357,7 +364,9 @@ export async function probe(url, { timeoutMs = 12000, multiplas = false } = {}) 
     // multiplas: com mais de uma faixa tocável, o Pipoca Player usa esta sessão mesmo sem
     // converter nada, para dar para escolher o áudio (o navegador sozinho não deixa).
     const tocaveis = tracks.filter((t) => t.mode !== "unsupported").length;
-    if (first.mode === "copy" && !(multiplas && tocaveis > 1)) return fail(`áudio ${first.codec} já toca no navegador`);
+    // sempre: o navegador não abre o arquivo sozinho (MKV no Safari), então passa por aqui
+    // mesmo sem converter nada, só reembalando.
+    if (first.mode === "copy" && !(multiplas && tocaveis > 1) && !sempre) return fail(`áudio ${first.codec} já toca no navegador`);
     const usable = first.mode !== "unsupported" ? first : tracks.find((t) => t.mode !== "unsupported");
     if (!usable) return fail(outputCodec ? "nenhuma faixa de áudio conversível" : "navegador não codifica Opus nem AAC");
 
@@ -456,7 +465,10 @@ export class Session {
   /** Liga a sessão ao <video>. */
   async attach(startTime = 0) {
     this.audio = await this.prepareAudio(this.selectedIndex);
-    const ms = new MediaSource();
+    const MS = classeMSE();
+    const ms = new MS();
+    // ManagedMediaSource (iPhone) só abre com o AirPlay desligado para este vídeo.
+    if (typeof MediaSource === "undefined") this.video.disableRemotePlayback = true;
     this.mediaSource = ms;
     this.objectUrl = URL.createObjectURL(ms);
     const opened = new Promise((resolve) => ms.addEventListener("sourceopen", resolve, { once: true }));
