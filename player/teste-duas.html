@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pipoca · teste de duas conexões</title>
+<style>
+  :root { --fundo:#17080d; --tinta:#fbeff2; --suave:#c9a9b4; --quero:#ff4d6d; --linha:#3a1c26; --ok:#5bd48a; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--fundo); color:var(--tinta); font:17px/1.45 -apple-system, system-ui, sans-serif; padding:24px 18px 60px; max-width:760px; margin-inline:auto; }
+  h1 { font-size:28px; margin:0 0 6px; } h1 span { color:var(--quero); }
+  p { color:var(--suave); margin:6px 0 14px; }
+  .lin { display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin:14px 0; }
+  input { flex:1; min-width:200px; background:#24101a; color:var(--tinta); border:1px solid var(--linha); border-radius:12px; padding:12px 14px; font:inherit; }
+  button { background:var(--quero); color:#fff; border:0; border-radius:12px; padding:12px 18px; font:inherit; font-weight:800; }
+  button:disabled { opacity:.5; }
+  .caixa { background:#211019; border:1px solid var(--linha); border-radius:14px; padding:14px 16px; margin:12px 0; }
+  .caixa h3 { margin:0 0 6px; font-size:17px; }
+  .ok { color:var(--ok); font-weight:700; } .ruim { color:var(--quero); font-weight:700; }
+  small { color:var(--suave); }
+  #veredito { font-size:19px; }
+</style>
+</head>
+<body>
+<h1>Pipoca<span>.</span> teste de duas conexões</h1>
+<p>Abre a melhor fonte e a menor do mesmo filme ao mesmo tempo, e também a melhor duas vezes. Baixa só uns pedacinhos (alguns MB) e mede se o servidor aguenta, para saber se dá para fazer as miniaturas na barra do player.</p>
+<div class="lin">
+  <input id="imdb" value="tt0816692" aria-label="Código do IMDb do filme" placeholder="Código do IMDb (tt…)">
+  <button id="testar">Testar</button>
+</div>
+<div id="saida"></div>
+<script type="module" src="teste-duas.js"></script>
+</body>
+</html>
