@@ -1348,7 +1348,7 @@ async function linhasNuvio() {
 }
 function desenhaNuvio(buscar = true) {
   const itens = nuvioNuvem || continuarCopia();
-  $('nuvioCont').innerHTML = `<div class="nvtopo"><h3 class="t">Continuar no Nuvio</h3><a class="chip" href="${IOS ? 'nuvio://' : NUVIO}">Abrir o Nuvio</a></div>`
+  $('nuvioCont').innerHTML = `<div class="nvtopo"><h3 class="t">Continuar</h3><a class="chip" href="${IOS ? 'nuvio://' : NUVIO}">Abrir o Nuvio</a></div>`
     + (itens.length ? `<div class="fil nv">${itens.map(i => `<a class="nvc" href="${esc(i.link)}"><span class="nvi">${i.imagem ? `<img src="${esc(i.imagem)}" alt="" loading="lazy">` : ''}${i.prog ? `<i style="width:${Math.max(4, Math.round(i.prog * 100))}%"></i>` : ''}</span><b>${esc(i.nome)}</b>${i.ep ? `<small>${esc(i.ep)}</small>` : ''}</a>`).join('')}</div>`
       : '<p class="sub">Abra o Nuvio aqui uma vez e entre com a sua conta: o que vocês estão vendo aparece nesta linha.</p>');
   if (buscar) atualizaNuvioNuvem();
