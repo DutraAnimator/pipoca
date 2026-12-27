@@ -614,8 +614,22 @@ function painelAudio(box) {
   box.appendChild(p);
 }
 
+let outrosIdiomasAbertos = false;
 function painelLegendas(box) {
   cabecalho(box, 'Legendas');
+  // Os ajustes em cima: não precisa rolar a lista para achar.
+  opcao(box, {
+    titulo: 'Aa  Aparência da legenda ›',
+    detalhe: 'Cor, contorno, sombra, fundo, fonte, idiomas…',
+    aoEscolher: () => abrirPainel('aparencia')
+  });
+  ajusteTamanho(box);
+  ajustePosicao(box);
+  ajuste(box, 'Atraso', () => `${atraso > 0 ? '+' : ''}${atraso.toFixed(2).replace(/0$/, '')} s`, (d) => {
+    atraso = Math.round((atraso + d * 0.25) * 100) / 100;
+  }, ['−', '+'], 'Adiantar (−) ou atrasar (+) a legenda');
+
+  secao(box, 'Escolher a legenda');
   opcao(box, {
     titulo: 'Sem legenda',
     atual: !legendaAtual,
@@ -630,38 +644,44 @@ function painelLegendas(box) {
     p.textContent = carregandoLegendas ? 'Procurando legendas…' : 'Nenhuma legenda encontrada para este título.';
     box.appendChild(p);
   }
-  // Agrupadas por idioma, as preferidas primeiro.
+  // Agrupadas por idioma: os preferidos à mostra (até 4 de cada), os outros recolhidos.
   const grupos = new Map();
   for (const s of legendas) {
     const k = idioma(s.lang);
     if (!grupos.has(k)) grupos.set(k, []);
     grupos.get(k).push(s);
   }
-  for (const [k, lista] of grupos) {
-    secao(box, nomeIdioma(k));
-    lista.slice(0, 8).forEach((s, i) => {
-      opcao(box, {
-        titulo: `${nomeIdioma(k)} ${lista.length > 1 ? i + 1 : ''}`.trim(),
-        detalhe: [s._addon, s.id && String(s.id).length < 40 ? s.id : ''].filter(Boolean).join(' · '),
-        atual: legendaAtual?.item === s,
-        aoEscolher: () => {
-          escolherLegenda(s, { manual: true });
-          fecharPainel();
-        }
-      });
+  const preferidos = new Set([estilo.idioma, estilo.idioma2, 'pob', 'por', 'eng', idioma(legendaAtual?.item?.lang || '')]);
+  const item = (k, s, i, total) =>
+    opcao(box, {
+      titulo: `${nomeIdioma(k)} ${total > 1 ? i + 1 : ''}`.trim(),
+      detalhe: [s._addon, s.id && String(s.id).length < 40 ? s.id : ''].filter(Boolean).join(' · '),
+      atual: legendaAtual?.item === s,
+      aoEscolher: () => {
+        escolherLegenda(s, { manual: true });
+        fecharPainel();
+      }
     });
+  const outros = [];
+  for (const [k, lista] of grupos) {
+    if (!preferidos.has(k)) {
+      outros.push([k, lista]);
+      continue;
+    }
+    lista.slice(0, 4).forEach((s, i) => item(k, s, i, lista.length));
   }
-  secao(box, 'Ajustes');
-  ajusteTamanho(box);
-  ajustePosicao(box);
-  ajuste(box, 'Atraso', () => `${atraso > 0 ? '+' : ''}${atraso.toFixed(2).replace(/0$/, '')} s`, (d) => {
-    atraso = Math.round((atraso + d * 0.25) * 100) / 100;
-  }, ['−', '+'], 'Adiantar (−) ou atrasar (+) a legenda');
-  opcao(box, {
-    titulo: 'Aparência da legenda ›',
-    detalhe: 'Cor, opacidade, negrito, fonte, contorno, sombra, fundo e idiomas',
-    aoEscolher: () => abrirPainel('aparencia')
-  });
+  if (outros.length) {
+    const total = outros.reduce((n, [, l]) => n + Math.min(l.length, 4), 0);
+    opcao(box, {
+      titulo: outrosIdiomasAbertos ? 'Esconder os outros idiomas' : `Outros idiomas (${total}) ›`,
+      detalhe: outrosIdiomasAbertos ? '' : outros.map(([k]) => nomeIdioma(k)).slice(0, 6).join(', '),
+      aoEscolher: () => {
+        outrosIdiomasAbertos = !outrosIdiomasAbertos;
+        abrirPainel('legendas', { refazer: true });
+      }
+    });
+    if (outrosIdiomasAbertos) for (const [k, lista] of outros) lista.slice(0, 4).forEach((s, i) => item(k, s, i, lista.length));
+  }
 }
 
 function ajusteTamanho(box) {
@@ -686,6 +706,11 @@ function painelAparencia(box) {
   x.addEventListener('click', fecharPainel);
   h.appendChild(x);
   box.appendChild(h);
+  // Prévia dentro do painel (no celular o painel cobre o vídeo).
+  const previa = document.createElement('div');
+  previa.className = 'previa';
+  previa.innerHTML = '<span>Assim fica a legenda.<br><i>Segunda linha de exemplo</i></span>';
+  box.appendChild(previa);
 
   secao(box, 'Texto');
   ajusteTamanho(box);
