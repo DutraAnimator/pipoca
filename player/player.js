@@ -362,7 +362,7 @@ function mexeu() {
 ['mousemove', 'touchstart', 'keydown', 'pointerdown'].forEach((ev) => palco.addEventListener(ev, mexeu, { passive: true }));
 
 function atualizarBotoes() {
-  $('icPlay').innerHTML = video.paused ? '<path d="M8 5v14l11-7z"/>' : '<path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/>';
+  $('bPlay').classList.toggle('tocando', !video.paused);
   $('icSom').innerHTML = video.muted || video.volume === 0
     ? '<path d="M16.5 12A4.5 4.5 0 0 0 14 8v2.2l2.5 2.5V12zM19 12a7 7 0 0 1-.6 2.8l1.5 1.5A9 9 0 0 0 21 12a9 9 0 0 0-7-8.8v2A7 7 0 0 1 19 12zM4.3 3 3 4.3 7.7 9H3v6h4l5 5v-6.7l4.3 4.3a7 7 0 0 1-2.3 1.2v2a9 9 0 0 0 3.7-1.8l2 2L21 19.7 4.3 3zM12 4 9.9 6.1 12 8.2V4z"/>'
     : '<path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/>';
@@ -372,6 +372,28 @@ function atualizarBotoes() {
 function alternarPlay() {
   if (video.paused) video.play().catch(() => {});
   else video.pause();
+  pipocaPula($('bPlay'));
+}
+
+// Uma pipoquinha pula do lado do botão a cada play e a cada pausa.
+const PIPOQUINHA = '<svg viewBox="0 0 60 60" aria-hidden="true"><g fill="#fff1dc"><circle cx="22" cy="26" r="14"/><circle cx="36" cy="20" r="14"/><circle cx="40" cy="36" r="12"/><circle cx="26" cy="40" r="12"/></g><circle cx="32" cy="16" r="5" fill="#fff"/><circle cx="30" cy="44" r="4" fill="#e9b877" opacity=".6"/></svg>';
+let pipocaVez = 0;
+function pipocaPula(botao) {
+  try {
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  } catch (_) {}
+  const r = botao.getBoundingClientRect();
+  const x = r.width ? r.left + r.width / 2 : innerWidth / 2;
+  const y = r.height ? r.top + r.height / 2 : innerHeight / 2;
+  const p = document.createElement('div');
+  p.className = 'pipoquinha';
+  p.innerHTML = PIPOQUINHA;
+  const lado = pipocaVez++ % 2 ? -1 : 1;
+  p.style.left = x - 15 + 'px';
+  p.style.top = y - 15 + 'px';
+  p.style.setProperty('--dx', lado * (36 + Math.random() * 28) + 'px');
+  document.body.appendChild(p);
+  setTimeout(() => p.remove(), 1200);
 }
 function pular(seg) {
   const d = duracao();
@@ -425,30 +447,47 @@ function bytesDa(f) {
   const m = /([0-9]+(?:[.,][0-9]+)?)\s*(TB|GB|MB)\b/i.exec(textoDa(f));
   return m ? Number(m[1].replace(',', '.')) * ({ tb: 1e12, gb: 1e9, mb: 1e6 }[m[2].toLowerCase()]) : null;
 }
-function fonteMiniatura() {
+function fontesMiniatura() {
   const atualUrl = fontes[atual]?.url;
   const leves = fontes
     .filter((f) => f.url && f.url !== atualUrl && !/\b(hevc|x265|h\.?265|av1|10.?bit|hdr|dolby ?vision|dv)\b/i.test(textoDa(f)))
     .map((f) => ({ f, b: bytesDa(f) }))
     .filter((x) => x.b && x.b > 2e8)
-    .sort((a, b) => a.b - b.b);
-  return leves[0]?.f || fontes[atual] || null;
+    .sort((a, b) => a.b - b.b)
+    .slice(0, 3)
+    .map((x) => x.f);
+  return fontes[atual]?.url ? leves.concat([fontes[atual]]) : leves;
 }
-async function garanteMini() {
-  if (mini || miniTentou) return mini;
+let miniPromessa = null;
+function garanteMini() {
+  if (mini || miniTentou) return miniPromessa || Promise.resolve(mini);
   miniTentou = true;
-  try {
-    const L = await lib();
-    if (!L.Miniaturas || !L.Miniaturas.suportado()) return null;
-    const f = fonteMiniatura();
-    if (!f?.url) return null;
-    const pequena = Math.min(screen.width || 9999, screen.height || 9999) < 600;
-    mini = new L.Miniaturas(f.url, { largura: pequena ? 192 : 256 });
-    mini.abrir().catch((e) => { console.warn('[Pipoca Player] sem miniaturas:', e?.message || e); mini = null; });
-  } catch (_) {
-    mini = null;
-  }
-  return mini;
+  miniPromessa = (async () => {
+    try {
+      const L = await lib();
+      if (!L.Miniaturas || !L.Miniaturas.suportado()) return null;
+      const pequena = Math.min(screen.width || 9999, screen.height || 9999) < 600;
+      // A mais leve que for mesmo o filme: um add-on que não conseguiu baixar manda um vídeo
+      // curto de aviso no lugar, e ele não pode virar as miniaturas.
+      for (const f of fontesMiniatura()) {
+        const m = new L.Miniaturas(f.url, { largura: pequena ? 192 : 256 });
+        try {
+          await m.abrir();
+          const d = duracao();
+          if (!d || !m.duracao || Math.abs(m.duracao - d) <= Math.max(90, d * 0.05)) {
+            mini = m;
+            return m;
+          }
+          console.warn('[Pipoca Player] miniaturas: essa fonte não é o filme', Math.round(m.duracao), Math.round(d));
+        } catch (e) {
+          console.warn('[Pipoca Player] miniaturas: fonte não abriu', e?.message || e);
+        }
+        m.fechar?.();
+      }
+    } catch (_) {}
+    return null;
+  })();
+  return miniPromessa;
 }
 async function mostraPrevia(fracao) {
   const d = duracao();
@@ -520,7 +559,10 @@ $('volume').addEventListener('input', (e) => {
 });
 
 $('bPlay').addEventListener('click', alternarPlay);
-$('tocar').addEventListener('click', () => video.play().catch(() => {}));
+$('tocar').addEventListener('click', () => {
+  video.play().catch(() => {});
+  pipocaPula($('tocar'));
+});
 $('bVolta10').addEventListener('click', () => pular(-10));
 $('bAvanca10').addEventListener('click', () => pular(10));
 $('bMudo').addEventListener('click', () => (video.muted = !video.muted));

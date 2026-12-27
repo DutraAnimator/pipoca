@@ -763,8 +763,14 @@ function abrePerfis() {
     <h3 style="font-size:24px;margin-top:20px">Notas do IMDb e do Rotten Tomatoes</h3>
     ${MDB ? '<p>Ligado. As etiquetas aparecem nos cartazes e na ficha.</p>' : `<p>Cole a chave do MDBList (mdblist.com, Preferences, API Access). Basta uma vez para a casa toda.</p>
     <div class="perf"><input id="chaveMdb" type="password" autocomplete="off" spellcheck="false" aria-label="Chave do MDBList" placeholder="Chave do MDBList"><button id="salvaMdb">Salvar</button></div><p class="erro" id="erroMdb" role="status"></p>`}
+    <h3 style="font-size:24px;margin-top:20px">Tema</h3><p>A cor de destaque deste aparelho. O fundo e os textos acompanham.</p>
+    <div class="temas">${(window.PipocaTema ? PipocaTema.lista : []).map(t => `<button class="tema" data-tema="${t.id}" aria-pressed="${PipocaTema.atual() === t.id}"><span style="background:${t.quero}"></span>${t.nome}</button>`).join('')}</div>
     <div class="lin" style="margin-top:16px"><button id="bImdb">Importar do IMDb</button>${DEMO ? '' : '<button id="bSair">Sair da conta da casa</button>'}<button class="forte" id="okPerf">Pronto</button></div></div>`);
   $('bImdb').onclick = abreImdb;
+  $('sheet').querySelectorAll('[data-tema]').forEach(b => b.onclick = () => {
+    PipocaTema.escolher(b.dataset.tema);
+    $('sheet').querySelectorAll('[data-tema]').forEach(x => x.setAttribute('aria-pressed', x === b));
+  });
   const sm = $('salvaMdb');
   if (sm) sm.onclick = async () => {
     const v = $('chaveMdb').value.trim(); if (!v) return;
@@ -1392,12 +1398,12 @@ function abreRoleta() {
         const a0 = (i / n) * 2 * Math.PI - Math.PI / 2, a1 = ((i + 1) / n) * 2 * Math.PI - Math.PI / 2, am = (a0 + a1) / 2;
         const P = a => [100 + 96 * Math.cos(a), 100 + 96 * Math.sin(a)];
         const [x0, y0] = P(a0), [x1, y1] = P(a1);
-        return `<path d="M100 100 L${x0.toFixed(1)} ${y0.toFixed(1)} A96 96 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}Z" fill="${perfil(pid).cor}" stroke="#17080d" stroke-width="2"/>
+        return `<path d="M100 100 L${x0.toFixed(1)} ${y0.toFixed(1)} A96 96 0 ${a1 - a0 > Math.PI ? 1 : 0} 1 ${x1.toFixed(1)} ${y1.toFixed(1)}Z" fill="${perfil(pid).cor}" style="stroke:var(--bg)" stroke-width="2"/>
           <text x="${(100 + 58 * Math.cos(am)).toFixed(1)}" y="${(100 + 58 * Math.sin(am)).toFixed(1)}" text-anchor="middle" dominant-baseline="middle" font-family="Anton,Impact,sans-serif" font-size="${n > 3 ? 15 : 19}" fill="#1a0a10">${esc(nome(pid))}</text>`;
       }).join('');
     abre(`<div class="box"><h3>Sorteio da noite</h3><p>Quem está participando? Cada um entra com a lista "Quero ver", sem o que alguém daqui já viu.</p>
       <div class="lin">${perfis.map(p => `<button class="chip" data-r="${esc(p.id)}" aria-pressed="${part.includes(p.id)}">${esc(p.nome)} (${part.includes(p.id) ? lista(p.id).length : '–'})</button>`).join('')}</div>
-      ${n ? `<div class="roda"><div class="seta"></div><svg id="rodaSvg" viewBox="0 0 200 200" style="transform:rotate(${roda}deg)">${fatias}<circle cx="100" cy="100" r="16" fill="#17080d"/></svg></div>
+      ${n ? `<div class="roda"><div class="seta"></div><svg id="rodaSvg" viewBox="0 0 200 200" style="transform:rotate(${roda}deg)">${fatias}<circle cx="100" cy="100" r="16" style="fill:var(--bg)"/></svg></div>
       <div id="resultado"></div>
       <div class="lin"><button class="forte" id="bGirar">Girar a roleta</button><button id="fRol">Fechar</button></div>`
       : `<p class="nada">Ninguém escolhido tem títulos em "Quero ver" ainda. Arraste alguns cartazes para a direita primeiro.</p><div class="lin"><button id="fRol">Fechar</button></div>`}</div>`);

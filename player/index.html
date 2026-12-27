@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#000000" data-tema="nao">
+<script src="../tema.js"></script>
 <title>Pipoca Player</title>
 <link rel="icon" href="../icons/icon-192.png">
 <style>
@@ -27,7 +28,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
 
 /* Tela de abertura */
 #carregando{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:6vh 6vw;background:#000 center/cover no-repeat}
-#carregando::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.25),rgba(23,8,13,.92) 70%,var(--fundo))}
+#carregando::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.25),color-mix(in srgb,var(--fundo) 92%,transparent) 70%,var(--fundo))}
 #carregando>*{position:relative}
 #carregando h1{margin:0;font-size:clamp(28px,5vw,64px);font-weight:900;line-height:1.05}
 #carregando .ep{margin:.4em 0 0;color:var(--suave);font-size:clamp(15px,1.8vw,22px)}
@@ -37,7 +38,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
 #detalhe{margin:.5em 0 0;color:var(--suave);font-size:14px;min-height:1.2em}
 .acoes{display:flex;gap:12px;flex-wrap:wrap;margin-top:1.4em}
 .btn{padding:12px 20px;border-radius:12px;background:rgba(255,255,255,.12);font-weight:700}
-.btn.forte{background:var(--quero);color:#fff}
+.btn.forte{background:var(--quero);color:var(--sobre,#fff)}
 .btn:hover,.btn:focus-visible{background:rgba(255,255,255,.22);outline:none}
 .btn.forte:hover{filter:brightness(1.1);background:var(--quero)}
 @keyframes gira{to{transform:rotate(360deg)}}
@@ -59,7 +60,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
 #previaBarra{position:absolute;bottom:26px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:6px;pointer-events:none;z-index:3}
 #previaBarra canvas{display:none;width:min(256px,42vw);height:auto;border-radius:10px;border:2px solid rgba(255,255,255,.9);box-shadow:0 8px 28px rgba(0,0,0,.6);background:#000}
 #previaBarra.com-quadro canvas{display:block}
-#previaBarra span{font-weight:800;font-size:15px;background:rgba(23,8,13,.85);padding:3px 10px;border-radius:8px}
+#previaBarra span{font-weight:800;font-size:15px;background:color-mix(in srgb,var(--fundo) 85%,transparent);padding:3px 10px;border-radius:8px}
 #barra{flex:1;-webkit-appearance:none;appearance:none;height:6px;border-radius:3px;background:linear-gradient(90deg,var(--quero) var(--p,0%),rgba(255,255,255,.28) var(--p,0%));outline:none;cursor:pointer}
 #barra::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#fff;border:0}
 #barra::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#fff;border:0}
@@ -69,6 +70,15 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
 .ico:hover,.ico:focus-visible{background:rgba(255,255,255,.15);outline:none}
 .ico svg{width:26px;height:26px;fill:#fff}
 .ico.grande svg{width:34px;height:34px}
+#icPlay{fill:var(--quero);stroke:var(--quero);filter:drop-shadow(0 2px 8px color-mix(in srgb,var(--quero) 45%,transparent))}
+#icPlay rect{stroke:none}
+#bPlay .so-pausa,#bPlay.tocando .so-play{display:none}
+#bPlay.tocando .so-pausa{display:inline}
+#bPlay{transition:transform .15s ease}#bPlay:active{transform:scale(.9)}
+.pipoquinha{position:fixed;width:30px;height:30px;pointer-events:none;z-index:60;animation:pipoquinha .95s cubic-bezier(.25,.7,.35,1) forwards}
+.pipoquinha svg{width:100%;height:100%;display:block}
+@keyframes pipoquinha{0%{transform:translate(0,0) scale(.3) rotate(0);opacity:0}12%{opacity:1}55%{transform:translate(var(--dx),-72px) scale(1) rotate(160deg);opacity:1}100%{transform:translate(calc(var(--dx) * 1.5),18px) scale(.85) rotate(300deg);opacity:0}}
+@media (prefers-reduced-motion:reduce){.pipoquinha{display:none}}
 .rotulo{padding:10px 14px;border-radius:22px;font-weight:700;font-size:14px;display:flex;gap:6px;align-items:center}
 .rotulo:hover,.rotulo:focus-visible{background:rgba(255,255,255,.15);outline:none}
 .rotulo svg{width:20px;height:20px;fill:#fff}
@@ -78,7 +88,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
 @media (max-width:640px){#volume,.so-largo{display:none}.rotulo span{display:none}}
 
 /* Painéis (áudio, legendas, fontes) */
-#painel{position:absolute;right:16px;bottom:120px;width:min(440px,calc(100vw - 32px));max-height:min(70vh,640px);overflow:auto;background:rgba(23,8,13,.96);border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:14px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+#painel{position:absolute;right:16px;bottom:120px;width:min(440px,calc(100vw - 32px));max-height:min(70vh,640px);overflow:auto;background:color-mix(in srgb,var(--fundo) 96%,transparent);border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:14px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
 #painel[hidden]{display:none}
 .previa{position:sticky;top:-14px;z-index:1;margin:0 -14px 6px;padding:18px 12px;text-align:center;background:linear-gradient(135deg,#3b4a5a,#7a5a3a 50%,#2a3a2a);
   font-size:calc(19px * var(--leg-tam));line-height:1.25;font-weight:var(--leg-peso);font-family:var(--leg-fonte);color:var(--leg-cor)}
@@ -102,7 +112,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
 .ajuste .par .cor{width:30px;height:30px;min-width:0;border-radius:50%;border:2px solid rgba(255,255,255,.3);padding:0}
 .ajuste .par .cor[aria-pressed="true"]{outline:3px solid var(--estrela);outline-offset:2px}
 .ajuste .par .chip{height:auto;min-width:0;padding:7px 12px;border-radius:999px;background:rgba(255,255,255,.1);font-weight:700;font-size:13px}
-.ajuste .par .chip[aria-pressed="true"]{background:var(--quero);color:#fff}
+.ajuste .par .chip[aria-pressed="true"]{background:var(--quero);color:var(--sobre,#fff)}
 .ajuste .par .chave{width:48px;height:28px;min-width:0;border-radius:14px;background:rgba(255,255,255,.22);position:relative;flex:none}
 .ajuste .par .chave::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:left .15s}
 .ajuste .par .chave[aria-pressed="true"]{background:var(--quero)}
@@ -111,12 +121,12 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
 #painel h3:empty{display:none}
 .ajuste .valor{min-width:64px;text-align:center;font-variant-numeric:tabular-nums;color:var(--suave)}
 
-#aviso{position:absolute;left:50%;top:18%;transform:translateX(-50%);background:rgba(23,8,13,.92);padding:12px 18px;border-radius:14px;font-weight:600;max-width:80vw;text-align:center;opacity:0;transition:opacity .25s;pointer-events:none}
+#aviso{position:absolute;left:50%;top:18%;transform:translateX(-50%);background:color-mix(in srgb,var(--fundo) 92%,transparent);padding:12px 18px;border-radius:14px;font-weight:600;max-width:80vw;text-align:center;opacity:0;transition:opacity .25s;pointer-events:none}
 #aviso.mostra{opacity:1}
-#tocar{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:110px;height:110px;border-radius:50%;background:var(--quero);display:grid;place-items:center;box-shadow:0 10px 40px rgba(0,0,0,.5)}
-#tocar svg{width:56px;height:56px;fill:#fff;margin-left:6px}
+#tocar{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:130px;height:130px;border-radius:32px;background:transparent;display:grid;place-items:center}
+#tocar svg{width:130px;height:130px;fill:var(--quero);stroke:var(--quero);filter:drop-shadow(0 10px 30px color-mix(in srgb,var(--quero) 50%,transparent))}
 #tocar[hidden]{display:none}
-#proximo{position:absolute;right:24px;bottom:130px;background:rgba(23,8,13,.95);border-radius:16px;padding:16px 18px;max-width:360px}
+#proximo{position:absolute;right:24px;bottom:130px;background:color-mix(in srgb,var(--fundo) 95%,transparent);border-radius:16px;padding:16px 18px;max-width:360px}
 #proximo[hidden]{display:none}
 #proximo p{margin:0 0 12px;font-weight:700}
 #espera{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:64px;height:64px;border-radius:50%;border:5px solid rgba(255,255,255,.2);border-top-color:#fff;animation:gira 1s linear infinite;pointer-events:none}
@@ -144,7 +154,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
       </div>
       <div class="botoes">
         <button class="ico" id="bVolta10" title="Voltar 10 s (←)"><svg viewBox="0 0 24 24"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/><text x="12" y="16" font-size="6.5" text-anchor="middle" fill="#fff" font-weight="700">10</text></svg></button>
-        <button class="ico grande" id="bPlay" title="Tocar / pausar (espaço)"><svg viewBox="0 0 24 24" id="icPlay"><path d="M8 5v14l11-7z"/></svg></button>
+        <button class="ico grande" id="bPlay" title="Tocar / pausar (espaço)" aria-label="Tocar ou pausar"><svg viewBox="0 0 24 24" id="icPlay" aria-hidden="true"><g class="so-play"><polygon points="8.5,6.5 8.5,17.5 17.5,12" stroke-width="3.2" stroke-linejoin="round"/></g><g class="so-pausa"><rect x="5.8" y="4.8" width="4.4" height="14.4" rx="2.2"/><rect x="13.8" y="4.8" width="4.4" height="14.4" rx="2.2"/></g></svg></button>
         <button class="ico" id="bAvanca10" title="Avançar 10 s (→)"><svg viewBox="0 0 24 24"><path d="M12 5V1l5 5-5 5V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/><text x="12" y="16" font-size="6.5" text-anchor="middle" fill="#fff" font-weight="700">10</text></svg></button>
         <button class="ico so-largo" id="bMudo" title="Som (M)"><svg viewBox="0 0 24 24" id="icSom"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/></svg></button>
         <input type="range" id="volume" min="0" max="1" step="0.05" value="1" aria-label="Volume">
@@ -173,7 +183,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
 
   <div id="painel" hidden></div>
   <div id="proximo" hidden></div>
-  <button id="tocar" hidden title="Tocar"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+  <button id="tocar" hidden title="Tocar" aria-label="Tocar"><svg viewBox="0 0 24 24" aria-hidden="true"><polygon points="8.5,6.5 8.5,17.5 17.5,12" stroke-width="3.2" stroke-linejoin="round"/></svg></button>
   <div id="aviso"></div>
 </div>
 <script type="module" src="player.js"></script>

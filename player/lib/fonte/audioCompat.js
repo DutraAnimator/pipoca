@@ -22,6 +22,7 @@ import {
   NullTarget,
   Output,
   UrlSource,
+  CanvasSink,
   canEncodeAudio
 } from "mediabunny";
 
@@ -880,4 +881,100 @@ function concat(parts) {
     offset += part.byteLength;
   }
   return out;
+}
+
+
+// ---------------------------------------------------------------------------
+// Miniaturas da barra (como as da Netflix, mas feitas na hora): abre uma fonte
+// leve do mesmo filme e decodifica só o quadro-chave mais perto do ponto da
+// barra, em tamanho pequeno (WebCodecs). O filme que está tocando não é tocado.
+export class Miniaturas {
+  constructor(url, { largura = 256 } = {}) {
+    this.url = url;
+    this.largura = largura;
+    this.cache = new Map();
+    this.fila = null;
+    this.ocupado = false;
+    this.aberta = null;
+  }
+
+  static suportado() {
+    return typeof VideoDecoder !== "undefined" && typeof OffscreenCanvas !== "undefined";
+  }
+
+  abrir() {
+    this.aberta ||= (async () => {
+      const input = new Input({
+        formats: ALL_FORMATS,
+        source: new UrlSource(this.url, { maxCacheSize: 16 * 1024 * 1024, parallelism: 1 })
+      });
+      this.input = input;
+      const track = await input.getPrimaryVideoTrack();
+      if (!track || !(await track.canDecode())) throw new Error("sem vídeo que o navegador decodifique");
+      const w = this.largura;
+      const h = Math.max(2, Math.round((w * track.displayHeight) / Math.max(1, track.displayWidth) / 2) * 2);
+      // A duração confere se é o filme mesmo (e não o vídeo de "falhou" que alguns add-ons mandam).
+      try {
+        this.duracao = await input.computeDuration();
+      } catch (_) {
+        this.duracao = 0;
+      }
+      this.pacotes = new EncodedPacketSink(track);
+      this.telas = new CanvasSink(track, { width: w, height: h, fit: "fill", poolSize: 0 });
+      log("miniaturas prontas", w + "x" + h);
+      return true;
+    })();
+    return this.aberta;
+  }
+
+  /** O quadro (canvas) do ponto t, em segundos; null se não deu. Pedidos rápidos: vale o último. */
+  /** Fecha a leitura (para trocar por outra fonte). */
+  fechar() {
+    try {
+      this.input?.dispose?.();
+    } catch (_) {}
+    this.cache.clear();
+  }
+
+  quadro(t) {
+    return new Promise((resolve) => {
+      if (this.fila) this.fila.resolve(null);
+      this.fila = { t, resolve };
+      this._proximo();
+    });
+  }
+
+  async _proximo() {
+    if (this.ocupado || !this.fila) return;
+    const { t, resolve } = this.fila;
+    this.fila = null;
+    this.ocupado = true;
+    try {
+      await this.abrir();
+      const chave = await this.pacotes.getKeyPacket(Math.max(0, t));
+      if (!chave) { resolve(null); return; }
+      const k = Math.round(chave.timestamp * 10) / 10;
+      let tela = this.cache.get(k);
+      if (!tela) {
+        const embrulho = await this.telas.getCanvas(chave.timestamp);
+        tela = embrulho ? embrulho.canvas : null;
+        if (tela) {
+          this.cache.set(k, tela);
+          if (this.cache.size > 120) this.cache.delete(this.cache.keys().next().value);
+        }
+      }
+      resolve(tela);
+    } catch (error) {
+      warn("miniatura", error?.message || error);
+      resolve(null);
+    } finally {
+      this.ocupado = false;
+      this._proximo();
+    }
+  }
+
+  close() {
+    try { this.input?.dispose(); } catch (_) {}
+    this.cache.clear();
+  }
 }

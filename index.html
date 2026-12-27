@@ -6,6 +6,7 @@
 <title>Pipoca</title>
 <meta name="description" content="Sugestões de filmes, séries, animações, animes e documentários para a casa: arraste para a direita o que quer ver, para a esquerda o que já viu.">
 <meta name="theme-color" content="#17080d">
+<script src="tema.js"></script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -16,7 +17,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="preconnect" href="https://image.tmdb.org">
-<link href="https://fonts.googleapis.com/css2?family=Anton&family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=Nunito:wght@900&family=Figtree:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
 :root{color-scheme:dark;--bg:#17080d;--panel:#26101a;--line:#3b1b29;--ink:#fbeff2;--mut:#c9a9b4;--quero:#ff4d6d;--visto:#3fd0c9;--fora:#8f7f86;--star:#ffd166;--disp:Anton,Impact,'Arial Narrow',sans-serif}
 *{box-sizing:border-box;min-width:0}
@@ -40,10 +41,10 @@ h1,h2,h3{margin:0;font-weight:400;line-height:1.05}
 .porta form{display:grid;gap:12px}
 .porta label{display:grid;gap:6px;font-weight:600;font-size:15px}
 .porta input{min-height:50px;font:16px Figtree,sans-serif;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:0 14px}
-.forte{min-height:52px;border-radius:14px;background:var(--quero);color:#fff;font-weight:800;font-size:17px}
+.forte{min-height:52px;border-radius:14px;background:var(--quero);color:var(--sobre,#fff);font-weight:800;font-size:17px}
 .erro{color:#ff8fa3;font-weight:600;min-height:1.5em}
-.logo{font:400 34px/1 var(--disp);letter-spacing:.5px;color:var(--ink)}
-.logo b{color:var(--quero);font-weight:400}
+.logo{font:900 34px/1 Nunito,'SF Pro Rounded',system-ui,sans-serif;letter-spacing:-.03em;color:var(--ink)}
+.logo b{display:inline-block;width:.3em;height:.3em;margin-left:.07em;border-radius:50%;background:radial-gradient(circle at 34% 30%,var(--quero-claro,#ffb3c1) 0%,var(--quero) 48%,var(--quero-escuro,#c92547) 100%);color:transparent;overflow:hidden;line-height:0;font-size:inherit}
 .escolha{display:grid;gap:10px}
 .escolha button{display:flex;align-items:center;gap:14px;min-height:64px;padding:10px 14px;border-radius:16px;background:var(--panel);font-weight:800;font-size:19px;text-align:left}
 .av{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:16px;color:#1a0a10;flex:none;overflow:hidden}
@@ -104,7 +105,11 @@ h1,h2,h3{margin:0;font-weight:400;line-height:1.05}
 .chip[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .generos{padding-top:0;gap:6px}
 .generos .chip{min-height:34px;padding:5px 12px;font-size:14px}
-.generos .chip[aria-pressed=true]{background:var(--quero);border-color:var(--quero);color:#fff}
+.generos .chip[aria-pressed=true]{background:var(--quero);border-color:var(--quero);color:var(--sobre,#fff)}
+.temas{display:flex;flex-wrap:wrap;gap:8px}
+.tema{display:inline-flex;align-items:center;gap:8px;padding:6px 14px 6px 6px;border-radius:99px;border:1px solid var(--line);color:var(--mut);font-weight:600;font-size:15px;min-height:44px}
+.tema span{width:28px;height:28px;border-radius:50%;box-shadow:inset 0 0 0 2px rgba(255,255,255,.18)}
+.tema[aria-pressed=true]{border-color:var(--quero);color:var(--ink);box-shadow:0 0 0 1px var(--quero)}
 </style>
 <header class="top">
   <h1 class="logo">Pipoca<b>.</b></h1>
@@ -134,11 +139,11 @@ h1,h2,h3{margin:0;font-weight:400;line-height:1.05}
 svg.mk{width:18px;height:18px}
 .pill svg.mk{position:static;inset:auto;width:18px;height:18px}
 .rever{display:inline-flex;align-items:center;gap:8px;min-height:46px;margin:14px auto 0;padding:0 18px;border-radius:99px;border:1px solid var(--line);font-weight:700;color:var(--mut)}
-.rever[aria-pressed=true]{background:var(--quero);border-color:var(--quero);color:#fff}
+.rever[aria-pressed=true]{background:var(--quero);border-color:var(--quero);color:var(--sobre,#fff)}
 .box .dica{font-size:13px;margin:8px 0 0}
 .rv{display:inline-block;margin-left:10px;font-size:13px;letter-spacing:0;color:var(--quero);font-weight:700}
 .mk.imdb{background:#f5c518;color:#000;padding:0 4px}.mk.meta{background:#66cc33;color:#000}
-.badge{display:inline-block;margin:0 0 10px;padding:4px 10px;border-radius:99px;background:var(--quero);color:#fff;font-size:14px;font-weight:700}
+.badge{display:inline-block;margin:0 0 10px;padding:4px 10px;border-radius:99px;background:var(--quero);color:var(--sobre,#fff);font-size:14px;font-weight:700}
 .badge.por{background:rgba(0,0,0,.55);color:var(--star);font-weight:600}
 .info{position:absolute;top:12px;right:12px;width:44px;height:44px;border-radius:50%;background:rgba(0,0,0,.5);display:grid;place-items:center}
 .stamp{position:absolute;top:26px;padding:6px 14px;border:4px solid;border-radius:12px;font:400 30px/1 var(--disp);opacity:0;pointer-events:none;background:rgba(0,0,0,.25)}
@@ -330,7 +335,7 @@ svg.mk{width:18px;height:18px}
 .estrelas button.on{color:var(--star)}
 .lin{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}
 .lin button{min-height:48px;padding:0 20px;border-radius:12px;background:var(--bg);font-weight:700}
-.lin button.forte{background:var(--quero);color:#fff}
+.lin button.forte{background:var(--quero);color:var(--sobre,#fff)}
 .perf{display:flex;align-items:center;gap:12px;padding:10px 0;border-bottom:1px solid var(--line)}
 .perf input{flex:1;min-height:44px;font:16px Figtree,sans-serif;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:0 12px}
 .perf button{min-height:44px;padding:0 14px;border-radius:10px;background:var(--bg);font-weight:700}
