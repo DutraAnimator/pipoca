@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Teste de tela cheia · Pipoca</title>
+<style>
+body{margin:0;background:#17080d;color:#fbeff2;font:18px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;padding:28px 40px}
+h1{margin:0 0 6px;font-size:34px}
+p{margin:4px 0;color:#c9a9b4}
+.botoes{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:14px;margin:22px 0}
+.botoes a,.botoes button{display:block;padding:20px;border-radius:16px;background:#26101a;border:1px solid rgba(255,255,255,.15);color:#fff;font:inherit;font-weight:800;font-size:22px;text-align:left;text-decoration:none;cursor:pointer}
+.botoes small{display:block;font-weight:500;font-size:15px;color:#c9a9b4;margin-top:4px}
+#info{font:600 20px/1.5 ui-monospace,Menlo,Consolas,monospace;background:#000;border-radius:14px;padding:16px 20px;white-space:pre-wrap}
+#log{font:16px/1.5 ui-monospace,Menlo,Consolas,monospace;color:#ffd166;white-space:pre-wrap;margin-top:14px}
+video{width:320px;border-radius:12px;background:#000;display:block;margin-top:10px}
+</style>
+</head>
+<body>
+<h1>Teste de tela cheia</h1>
+<p>Toque em cada botão, um de cada vez, e me conte o que aconteceu (ou mande uma foto desta tela).</p>
+<div id="info"></div>
+<div class="botoes">
+  <a id="bA" href="#"><b>A)</b> Link do YouTube<small>Um link normal para o YouTube, que volta para este teste</small></a>
+  <button id="bB"><b>B)</b> YouTube por código<small>O mesmo caminho do botão do Pipoca</small></button>
+  <button id="bC"><b>C)</b> Pedir tela cheia<small>O pedido normal do navegador, para a página toda</small></button>
+  <button id="bD"><b>D)</b> Tela cheia no vídeo<small>Só o vídeo de teste abaixo</small></button>
+</div>
+<video id="v" src="video.mp4" playsinline controls muted loop></video>
+<div id="log"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const volta = new URL('tela.html?voltou=1', location.href).href;
+const yt = 'https://www.youtube.com/redirect?q=' + encodeURIComponent(volta);
+$('bA').href = yt;
+function info() {
+  const d = document;
+  $('info').textContent = [
+    'Navegador: ' + navigator.userAgent,
+    'Tela: ' + screen.width + ' x ' + screen.height + '   Página: ' + innerWidth + ' x ' + innerHeight + '   (diferença ' + (screen.height - innerHeight) + ')',
+    'Tela cheia permitida: ' + (d.fullscreenEnabled ?? d.webkitFullscreenEnabled ?? 'não diz') + '   Em tela cheia agora: ' + Boolean(d.fullscreenElement || d.webkitFullscreenElement),
+    location.search.includes('voltou') ? 'Voltou pelo YouTube: sim' : ''
+  ].filter(Boolean).join('\n');
+}
+function log(t) { $('log').textContent = new Date().toLocaleTimeString('pt-BR') + '  ' + t + '\n' + $('log').textContent; info(); }
+info();
+addEventListener('resize', () => { info(); log('a página mudou de tamanho: ' + innerWidth + ' x ' + innerHeight); });
+document.addEventListener('fullscreenchange', () => log('fullscreenchange: ' + Boolean(document.fullscreenElement)));
+document.addEventListener('fullscreenerror', () => log('fullscreenerror'));
+$('bA').addEventListener('click', () => log('A: indo para o YouTube…'));
+$('bB').addEventListener('click', () => { log('B: indo para o YouTube…'); location.href = yt; });
+$('bC').addEventListener('click', () => {
+  const el = document.documentElement;
+  const antes = innerHeight;
+  const f = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (!f) return log('C: o navegador não tem o pedido de tela cheia');
+  try {
+    const p = f.call(el);
+    if (p && p.then) p.then(() => log('C: o navegador disse SIM (altura ' + antes + ' → ' + innerHeight + ')')).catch((e) => log('C: o navegador recusou: ' + (e && e.message)));
+    else log('C: pedido feito (sem resposta)');
+  } catch (e) { log('C: erro: ' + e.message); }
+  setTimeout(() => log('C: 1 segundo depois, altura ' + antes + ' → ' + innerHeight), 1000);
+});
+$('bD').addEventListener('click', () => {
+  const v = $('v');
+  v.play().catch(() => {});
+  const f = v.requestFullscreen || v.webkitRequestFullscreen || v.webkitEnterFullscreen;
+  if (!f) return log('D: o vídeo não tem pedido de tela cheia');
+  try {
+    const p = f.call(v);
+    if (p && p.then) p.then(() => log('D: o navegador disse SIM')).catch((e) => log('D: recusou: ' + (e && e.message)));
+    else log('D: pedido feito');
+  } catch (e) { log('D: erro: ' + e.message); }
+});
+</script>
+</body>
+</html>
