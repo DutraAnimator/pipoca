@@ -447,6 +447,10 @@ $('bAvanca10').addEventListener('click', () => pular(10));
 $('bMudo').addEventListener('click', () => (video.muted = !video.muted));
 $('bVoltar').addEventListener('click', voltar);
 $('bTela').addEventListener('click', telaCheia);
+// No app Pipoca do iPhone a página já ocupa a tela toda (é só deitar o celular); o tela cheia
+// do iPhone mostraria só o vídeo, sem a nossa legenda.
+const NO_APP = /PipocaApp/.test(navigator.userAgent);
+if (NO_APP) $('bTela').style.display = 'none';
 $('bFontes').addEventListener('click', () => abrirPainel('fontes'));
 $('bAudio').addEventListener('click', () => abrirPainel('audio'));
 $('bLegendas').addEventListener('click', () => abrirPainel('legendas'));
@@ -458,6 +462,7 @@ video.addEventListener('click', () => {
 video.addEventListener('dblclick', telaCheia);
 
 function telaCheia() {
+  if (NO_APP) return;
   const doc = document;
   if (doc.fullscreenElement || doc.webkitFullscreenElement) {
     (doc.exitFullscreen || doc.webkitExitFullscreen)?.call(doc);
