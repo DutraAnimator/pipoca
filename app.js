@@ -588,7 +588,7 @@ async function carregaDetalhes(x) {
     const vids = (d.videos?.results || []).filter(v => v.site === 'YouTube' && /^[\w-]{6,20}$/.test(v.key) && (v.type === 'Trailer' || v.type === 'Teaser'));
     vids.sort((a, b) => (a.iso_639_1 === 'en' ? 0 : 1) - (b.iso_639_1 === 'en' ? 0 : 1) || (a.type === 'Trailer' ? 0 : 1) - (b.type === 'Trailer' ? 0 : 1));
     if (vids[0] && $('fTrailer')) $('fTrailer').href = 'https://www.youtube.com/watch?v=' + vids[0].key;
-    $('fMais').querySelectorAll('[data-pessoa]').forEach(b => b.onclick = () => abrePessoa(+b.dataset.pessoa, b.textContent, b.dataset.papel, x));
+    $('fMais').querySelectorAll('[data-pessoa]').forEach(b => b.onclick = () => abrePessoa(+b.dataset.pessoa, b.textContent, b.dataset.papel));
     if (x.midia === 'tv') episodiosFicha(x, d, imdb).catch(() => {});
     else if (imdb && !IOS) continuarFilme(imdb);
     semelhantesFicha(x).catch(() => {});
