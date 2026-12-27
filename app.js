@@ -1071,18 +1071,24 @@ function voltouDoNuvio() {
 // No iPhone o Nuvio é o app de verdade: o botão abre o título nele (nuvio://).
 // O Nuvio do navegador fica como segunda opção, para quem ainda não tem o app.
 const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-// Tesla: o navegador do carro só esconde a barra de endereço quando a página é aberta pelo
-// link de saída do YouTube (youtube.com/redirect). O botão "Tela cheia" faz esse caminho.
+// Tela cheia em tela grande (Tesla, computador). O navegador do Tesla não deixa a página pedir
+// tela cheia; ele só esconde a barra quando a página é aberta pelo link de saída do YouTube
+// (youtube.com/redirect). O botão tenta o pedido normal e, se o navegador recusar, vai por lá.
 (() => {
   const b = $('telaCheia');
   if (!b) return;
-  const tesla = /Tesla\//.test(navigator.userAgent) || /[?&]tesla=1/.test(location.search);
-  const comBarra = () => (screen.height || 0) - window.innerHeight > 60;
-  const ver = () => { b.hidden = !(tesla && comBarra()); };
+  const cheia = () => Boolean(document.fullscreenElement || document.webkitFullscreenElement) || window.innerHeight >= (screen.height || 0) - 4;
+  const ver = () => { b.hidden = !(window.matchMedia('(min-width:1000px) and (min-aspect-ratio:5/4)').matches && !cheia()); };
   ver();
   window.addEventListener('resize', ver);
-  b.onclick = () => {
+  document.addEventListener('fullscreenchange', ver);
+  const peloYoutube = () => {
     location.href = 'https://www.youtube.com/redirect?q=' + encodeURIComponent(new URL('./', location.href).href);
+  };
+  b.onclick = () => {
+    const el = document.documentElement;
+    if (/Tesla|QtCarBrowser/i.test(navigator.userAgent) || !el.requestFullscreen) return peloYoutube();
+    el.requestFullscreen().catch(peloYoutube);
   };
 })();
 function linkApp(midia, id) {
