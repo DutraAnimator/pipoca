@@ -197,8 +197,9 @@ const vistos = new Set();
 const passaGenero = x => { const G = genero && GENERO[genero]; if (!G) return true; const ids = G[x.midia]; return !!ids && x.generos.includes(Number(ids)); };
 const passa = x => (PRED[filtro] || PRED.tudo)(x) && passaGenero(x);
 // Fontes do filtro de tipo; com um gênero escolhido, só as buscas do TMDB que aceitam esse gênero
-function fontesDoFiltro() {
-  const base = FONTES[filtro] || FONTES.tudo, G = genero && GENERO[genero];
+function fontesDoFiltro() { return fontesPara(filtro, genero); }
+function fontesPara(tipoF, gen) {
+  const base = FONTES[tipoF] || FONTES.tudo, G = gen && GENERO[gen];
   if (!G) return base;
   return base.filter(f => f.path.startsWith('/discover/') && G[f.midia])
     .map(f => ({ ...f, params: { ...f.params, with_genres: [f.params.with_genres, G[f.midia]].filter(Boolean).join(',') } }));
@@ -531,6 +532,14 @@ const linhaCasa = x => {
   const media = notas.length ? ' · média da casa ' + (notas.reduce((a, b) => a + b, 0) / notas.length).toFixed(1).replace('.', ',') : '';
   return esc(quem.map(([p, v]) => nome(p) + ' ' + (v.status === 'quero' ? 'quer ver' : v.status === 'visto' ? (v.nota ? 'deu ' + v.nota : 'já viu') + (reveria(p, kx(x)) ? ' e veria de novo' : '') : 'não tem interesse')).join(' · ') + media);
 };
+// Trilha sonora: o Spotify abre o álbum/lista; o YouTube, os vídeos das músicas.
+function trilhaHTML(x) {
+  const q = encodeURIComponent(((x.orig || x.titulo) + ' soundtrack').trim());
+  const qy = encodeURIComponent(((x.orig || x.titulo) + ' ' + (x.ano || '') + ' soundtrack').replace(/\s+/g, ' ').trim());
+  return `<div class="trilha"><span>Trilha sonora</span>
+    <a class="spotify" href="https://open.spotify.com/search/${q}" target="_blank" rel="noopener" aria-label="Trilha sonora no Spotify"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12" fill="#1ed760"/><path d="M6.2 9.4c3.9-1.1 8.2-.8 11.6 1.1M6.8 12.6c3.2-.9 6.8-.6 9.6.9M7.4 15.5c2.6-.7 5.3-.5 7.5.7" stroke="#000" stroke-width="1.7" stroke-linecap="round" fill="none"/></svg>Spotify</a>
+    <a class="youtube" href="https://www.youtube.com/results?search_query=${qy}" target="_blank" rel="noopener" aria-label="Trilha sonora no YouTube"><svg width="24" height="18" viewBox="0 0 24 17" aria-hidden="true"><rect width="24" height="17" rx="4.5" fill="#ff0033"/><path d="M9.6 4.6v7.8l6.4-3.9z" fill="#fff"/></svg>YouTube</a></div>`;
+}
 function abreFicha(x, voltando = false) {
   empilha({ ficha: { ...x } }, voltando);
   const meu = minha(x);
@@ -544,6 +553,7 @@ function abreFicha(x, voltando = false) {
       <div id="fMais"></div>
       ${botoesNuvio(x.midia, 'tmdb:' + x.id)}
       <a class="trailer" id="fTrailer" href="${yt}" target="_blank" rel="noopener"><svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg>Ver trailer no YouTube</a>
+      ${trilhaHTML(x)}
       <div class="acoes"><button class="v" data-a="visto" aria-pressed="${meu?.status === 'visto'}">Já vi</button><button class="q" data-a="quero" aria-pressed="${meu?.status === 'quero'}">Quero ver</button><button class="f" data-a="fora" aria-pressed="${meu?.status === 'fora'}">Sem interesse</button></div>
       ${meu?.status === 'quero' ? `<p style="margin:10px 0 0;text-align:center"><button class="chip" id="meuProx" aria-pressed="${proximos[eu] === x.midia + '|' + x.id}" style="${proximos[eu] === x.midia + '|' + x.id ? '' : 'color:var(--star)'}">${proximos[eu] === x.midia + '|' + x.id ? '⭐ É o seu próximo na TV' : '⭐ Meu próximo'}</button></p>` : ''}
       ${meu?.status === 'visto' ? `<p style="margin:10px 0 0;text-align:center"><button class="chip" id="mudaNota" style="color:var(--star)">${meu.nota ? 'Sua nota: ' + meu.nota + ' de 5' + (reveria(eu, kx(x)) ? ' · veria de novo' : '') + '. Mudar' : reveria(eu, kx(x)) ? 'Veria de novo. Dar uma nota' : 'Dar uma nota'}</button></p>` : ''}
@@ -604,12 +614,12 @@ async function carregaDetalhes(x) {
       + (elenco.length ? `<h4>${tem(x, 16) ? 'Vozes' : 'Elenco'}</h4><div class="elenco">${elenco.map(c => {
         const f = img(c.profile_path, 'w185');
         const ini = esc(String(c.name || '').split(' ').map(s => s[0]).slice(0, 2).join(''));
-        return `<a href="https://www.themoviedb.org/person/${+c.id}" target="_blank" rel="noopener"><span class="ft">${f ? `<img src="${f}" alt="" loading="lazy">` : ini}</span>${esc(c.name)}<small>${esc(c.character || '')}</small></a>`;
+        return `<button class="ator" data-pessoa="${+c.id}" data-papel="ator"><span class="ft">${f ? `<img src="${f}" alt="" loading="lazy">` : ini}</span>${esc(c.name)}<small>${esc(c.character || '')}</small></button>`;
       }).join('')}</div>` : '');
     const vids = (d.videos?.results || []).filter(v => v.site === 'YouTube' && /^[\w-]{6,20}$/.test(v.key) && (v.type === 'Trailer' || v.type === 'Teaser'));
     vids.sort((a, b) => (a.iso_639_1 === 'en' ? 0 : 1) - (b.iso_639_1 === 'en' ? 0 : 1) || (a.type === 'Trailer' ? 0 : 1) - (b.type === 'Trailer' ? 0 : 1));
     if (vids[0] && $('fTrailer')) $('fTrailer').href = 'https://www.youtube.com/watch?v=' + vids[0].key;
-    $('fMais').querySelectorAll('[data-pessoa]').forEach(b => b.onclick = () => abrePessoa(+b.dataset.pessoa, b.textContent, b.dataset.papel));
+    $('fMais').querySelectorAll('[data-pessoa]').forEach(b => b.onclick = () => abrePessoa(+b.dataset.pessoa, b.dataset.papel === 'ator' ? (b.childNodes[1]?.textContent || b.textContent) : b.textContent, b.dataset.papel));
     if (x.midia === 'tv') episodiosFicha(x, d, imdb).catch(() => {});
     else if (imdb && (!IOS || usaPlayer())) continuarFilme(imdb);
     semelhantesFicha(x).catch(() => {});
@@ -695,7 +705,7 @@ async function semelhantesFicha(x) {
 async function abrePessoa(id, nomePessoa, papel, voltando = false) {
   empilha({ pessoa: { id, nome: nomePessoa, papel } }, voltando);
   fichaAtual = null;
-  abre(`<div class="box pessoa-box" style="position:relative">${BOTAO_VOLTA().replace('fechar volta', 'fechar volta solta')}<h3>${esc(nomePessoa)}</h3><p>${papel === 'dir' ? 'Filmes e séries que dirigiu' : 'Séries e filmes que criou ou dirigiu'}</p><div class="grade" id="pGrade"><p class="sub">Carregando…</p></div><div class="lin"><button id="pFecha">Fechar</button></div></div>`);
+  abre(`<div class="box pessoa-box" style="position:relative">${BOTAO_VOLTA().replace('fechar volta', 'fechar volta solta')}<h3>${esc(nomePessoa)}</h3><p>${papel === 'ator' ? 'Filmes e séries em que atuou' : papel === 'dir' ? 'Filmes e séries que dirigiu' : 'Séries e filmes que criou ou dirigiu'}</p><div class="grade" id="pGrade"><p class="sub">Carregando…</p></div><div class="lin"><button id="pFecha">Fechar</button></div></div>`);
   if ($('fVolta')) $('fVolta').onclick = voltaTela;
   $('pFecha').onclick = fecha;
   let c = null;
@@ -703,7 +713,12 @@ async function abrePessoa(id, nomePessoa, papel, voltando = false) {
   if (!$('pGrade') || telaAtual?.pessoa?.id !== id) return;
   const funcoes = papel === 'dir' ? ['Director'] : ['Creator', 'Director'];
   const ja = new Set();
-  const it = (c?.crew || []).filter(k => funcoes.includes(k.job))
+  // Atuação: sem programas de entrevista, jornal e reality, nem aparições como ele mesmo
+  const SEM = [10763, 10764, 10767];
+  const lista = papel === 'ator'
+    ? (c?.cast || []).filter(k => !(k.genre_ids || []).some(g => SEM.includes(g)) && !/\b(self|himself|herself|themselves)\b/i.test(k.character || ''))
+    : (c?.crew || []).filter(k => funcoes.includes(k.job));
+  const it = lista
     .map(k => norm(k, k.media_type)).filter(i => i && !ja.has(chave(i)) && ja.add(chave(i)))
     .sort((a, b) => (b.ano || 0) - (a.ano || 0));
   $('pGrade').innerHTML = it.length ? it.map((i, n) => `<button class="pc" data-tr="${n}"><span class="th">${capaHTML(i, 'w185')}</span><b>${esc(i.titulo)}</b><small>${[i.ano, tipo(i)].filter(Boolean).map(esc).join(' · ')}</small></button>`).join('')
@@ -811,7 +826,15 @@ ABAS.forEach(a => $('t-' + a).onclick = () => vaiPara(a));
 function desenhaAba() { if (aba === 'descobrir') { assinatura = ''; desenhaDeck(); } else if (aba === 'buscar') desenhaBusca(); else if (aba === 'lista') desenhaLista(); else desenhaCasa(); }
 
 // ---------- Buscar: o filme que alguém sugeriu
-let buscaTexto = '', buscaRes = null, buscaVez = 0, buscaEstado = '';
+let buscaTexto = '', buscaRes = null, buscaVez = 0, buscaEstado = '', buscaPessoas = [];
+const papelDe = dep => dep === 'Directing' ? 'dir' : dep === 'Writing' || dep === 'Creator' ? 'cria' : 'ator';
+const PAPEL_NOME = { ator: 'Atuação', dir: 'Direção', cria: 'Criação' };
+const linhaPessoa = (p, n) => {
+  const f = img(p.foto, 'w185');
+  const ini = esc(String(p.nome || '').split(' ').map(s => s[0]).slice(0, 2).join(''));
+  return `<div class="row pessoa-busca" data-pb="${n}" role="button" tabindex="0"><span class="th ft">${f ? `<img src="${f}" alt="" loading="lazy">` : ini}</span>
+    <span style="flex:1;min-width:0"><h3>${esc(p.nome)}</h3><p>${PAPEL_NOME[p.papel]} · ver os filmes e séries</p></span></div>`;
+};
 $('qBusca').addEventListener('input', () => { clearTimeout(busca.t); busca.t = setTimeout(busca, 380); });
 $('qBusca').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(busca.t); busca(); $('qBusca').blur(); } });
 async function busca() {
@@ -825,9 +848,12 @@ async function busca() {
     if (vez !== buscaVez) return;
     const achados = [], vistos1 = new Set();
     const poe = x => { if (x && x.titulo && !vistos1.has(chave(x))) { vistos1.add(chave(x)); achados.push(x); } };
+    buscaPessoas = [];
     for (const r of j.results || []) {
-      if (r.media_type === 'person') (r.known_for || []).forEach(k => poe(norm(k)));
-      else poe(norm(r));
+      if (r.media_type === 'person') {
+        if (buscaPessoas.length < 4) buscaPessoas.push({ id: r.id, nome: r.name, foto: r.profile_path, papel: papelDe(r.known_for_department) });
+        (r.known_for || []).forEach(k => poe(norm(k)));
+      } else poe(norm(r));
     }
     buscaRes = achados.slice(0, 24); buscaEstado = '';
   } catch (e) {
@@ -845,18 +871,58 @@ const linhaBusca = x => {
     ${sn.length ? `<p style="color:var(--quero);font-size:13px">${esc(sn.join(' · '))}</p>` : ''}</span>
     ${r ? `<span class="add" aria-pressed="true">${esc(estadoMeu(r))}</span>` : `<button class="add" data-q="${esc(chave(x))}">+ Quero ver</button>`}</div>`;
 };
+// Explorar no Buscar, sem digitar: os mesmos tipos e gêneros da aba dos cartões
+let bxTipo = 'tudo', bxGen = '', bxRes = null, bxVez = 0;
+function desenhaExplorar() {
+  const el = $('explorar'); if (!el) return;
+  const ativo = bxTipo !== 'tudo' || bxGen;
+  el.innerHTML = `<div class="chips">${FILTROS.map(([k, t]) => `<button class="chip" data-bxt="${k}" aria-pressed="${bxTipo === k}">${t}</button>`).join('')}</div>
+    <div class="chips">${GENEROS.map(([k, t]) => `<button class="chip" data-bxg="${k}" aria-pressed="${bxGen === k}">${t}</button>`).join('')}</div>
+    ${!ativo ? '' : bxRes === null ? '<p class="nada">Carregando…</p>' : !bxRes.length ? '<p class="nada">Não achei títulos com esse tipo e gênero. Tente outro.</p>'
+      : `<div class="grade">${bxRes.map((x, n) => `<button class="pc" data-bx="${n}"><span class="th">${capaHTML(x, 'w185')}</span><b>${esc(x.titulo)}</b><small>${[x.ano, tipo(x)].filter(Boolean).map(esc).join(' · ')}</small></button>`).join('')}</div>`}`;
+}
+async function explora() {
+  const vez = ++bxVez;
+  if (bxTipo === 'tudo' && !bxGen) { bxRes = null; desenhaBusca(); return; }
+  bxRes = null; desenhaBusca();
+  const fontes = fontesPara(bxTipo, bxGen).filter(f => f.path.startsWith('/discover/') || !bxGen);
+  const achados = [], ja = new Set(), G = bxGen && GENERO[bxGen];
+  const ok = x => x && x.titulo && (x.poster || DEMO) && (PRED[bxTipo] || PRED.tudo)(x) && (!G || (G[x.midia] && x.generos.includes(Number(G[x.midia]))));
+  for (const pag of [1, 2]) {
+    const respostas = await Promise.all(fontes.map(f => tmdb(f.path, { ...f.params, page: pag }).then(j => [f, j]).catch(() => [f, null])));
+    if (vez !== bxVez) return;
+    for (const [f, j] of respostas) for (const r of (j?.results || [])) {
+      const x = norm(r, f.midia);
+      if (ok(x) && !ja.has(chave(x))) { ja.add(chave(x)); achados.push(x); }
+    }
+    if (achados.length >= 36) break;
+  }
+  bxRes = achados.slice(0, 48);
+  desenhaBusca();
+}
 function desenhaBusca() {
   const res = $('resBusca'), pv = $('paraVoce'), procurando = buscaTexto.length >= 2;
+  const ex = $('explorar');
+  if (ex) { ex.hidden = procurando; if (!procurando) desenhaExplorar(); }
   if (!procurando) res.innerHTML = '';
   else if (buscaEstado === 'buscando' && !buscaRes) res.innerHTML = '<p class="nada">Procurando…</p>';
   else if (buscaEstado === 'erro') res.innerHTML = '<p class="nada">Não consegui buscar agora. Confira a internet.</p>';
   else if (buscaRes && !buscaRes.length) res.innerHTML = `<p class="nada">Não achei nada com “${esc(buscaTexto)}”. Tente o nome em inglês ou o original.</p>`;
-  else if (buscaRes) res.innerHTML = buscaRes.map(linhaBusca).join('');
-  pv.hidden = procurando;
-  if (!procurando) desenhaParaVoce();
+  else if (buscaRes) res.innerHTML = buscaPessoas.map(linhaPessoa).join('') + buscaRes.map(linhaBusca).join('');
+  const explorando = bxTipo !== 'tudo' || !!bxGen;
+  pv.hidden = procurando || explorando;
+  if (!procurando && !explorando) desenhaParaVoce();
 }
 const achaBusca = k => (buscaRes || []).find(x => chave(x) === k);
+$('explorar').addEventListener('click', e => {
+  const t = e.target.closest('[data-bxt]'), g = e.target.closest('[data-bxg]'), c = e.target.closest('[data-bx]');
+  if (t) { bxTipo = t.dataset.bxt; explora(); }
+  else if (g) { bxGen = g.dataset.bxg === bxGen ? '' : g.dataset.bxg; explora(); }
+  else if (c && bxRes && bxRes[+c.dataset.bx]) abreFicha({ ...bxRes[+c.dataset.bx] });
+});
 $('resBusca').addEventListener('click', e => {
+  const pb = e.target.closest('[data-pb]');
+  if (pb) { const p = buscaPessoas[+pb.dataset.pb]; if (p) abrePessoa(p.id, p.nome, p.papel); return; }
   const q = e.target.closest('[data-q]');
   if (q) { const x = achaBusca(q.dataset.q); if (x) { agir(x, 'quero', false); toast(x.titulo + ' foi para a sua lista.'); } return; }
   const b = e.target.closest('[data-b]'); if (!b) return;
