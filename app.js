@@ -553,6 +553,10 @@ function abreFicha(x, voltando = false) {
     </div>`);
   fichaAtual = { ...x };
   $('fx').onclick = fecha;
+  document.querySelectorAll('[data-player]').forEach(b => b.onclick = () => {
+    try { localStorage.setItem('pipoca.player.usar', b.dataset.player); } catch (_) {}
+    abreFicha({ ...x }, true);
+  });
   if ($('fVolta')) $('fVolta').onclick = voltaTela;
   const mn = $('mudaNota'); if (mn) mn.onclick = () => abreNota(x);
   const mp = $('meuProx'); if (mp) mp.onclick = async () => {
@@ -577,7 +581,7 @@ async function carregaDetalhes(x) {
   try {
     const d = await tmdb(`/${x.midia}/${x.id}`, { append_to_response: 'credits,videos,external_ids', include_video_language: 'en,null' });
     const imdb = d.imdb_id || d.external_ids?.imdb_id;
-    if (imdb && $('fNuvio')) $('fNuvio').href = IOS ? linkApp(x.midia, imdb) : linkNuvio(x.midia, imdb);
+    if (imdb && $('fNuvio')) $('fNuvio').href = linkTocar(x.midia, imdb);
     if (imdb && $('fNuvioWeb')) $('fNuvioWeb').href = linkNuvio(x.midia, imdb);
     if ($('fundo').hidden || !$('fSin')) return;
     const n = norm(d, x.midia);
@@ -607,7 +611,7 @@ async function carregaDetalhes(x) {
     if (vids[0] && $('fTrailer')) $('fTrailer').href = 'https://www.youtube.com/watch?v=' + vids[0].key;
     $('fMais').querySelectorAll('[data-pessoa]').forEach(b => b.onclick = () => abrePessoa(+b.dataset.pessoa, b.textContent, b.dataset.papel));
     if (x.midia === 'tv') episodiosFicha(x, d, imdb).catch(() => {});
-    else if (imdb && !IOS) continuarFilme(imdb);
+    else if (imdb && (!IOS || usaPlayer())) continuarFilme(imdb);
     semelhantesFicha(x).catch(() => {});
   } catch (e) {
     if (chave(x) === k && $('fSin') && !x.sinopse) $('fSin').textContent = 'Não consegui carregar os detalhes agora.';
@@ -638,8 +642,8 @@ async function episodiosFicha(x, d, imdb) {
     }
   }
   const principal = alvo || { t: temps[0].season_number, e: 1 };
-  if (imdb && !IOS && $('fNuvio')) {
-    $('fNuvio').href = linkNuvio('tv', imdb, principal.t, principal.e, principal.pos || 0);
+  if (imdb && (!IOS || usaPlayer()) && $('fNuvio')) {
+    $('fNuvio').href = linkTocar('tv', imdb, principal.t, principal.e, principal.pos || 0);
     $('fNuvio').innerHTML = PLAY + (alvo && !alvo.prox ? 'Continuar ' : 'Assistir ') + sxe(principal.t, principal.e);
   }
   if (imdb && $('fNuvioWeb')) $('fNuvioWeb').href = linkNuvio('tv', imdb, principal.t, principal.e, principal.pos || 0);
@@ -661,7 +665,7 @@ async function episodiosFicha(x, d, imdb) {
         : [ehAlvo ? (alvo.prox ? 'Próximo' : 'Continuar') : '', ep.runtime ? ep.runtime + ' min' : ''].filter(Boolean).join(' · ');
       const corpo = `<span class="epi">${foto ? `<img src="${foto}" alt="" loading="lazy">` : ''}${fr > 0 && !visto ? `<i style="width:${Math.max(4, Math.round(fr * 100))}%"></i>` : ''}${visto ? '<em aria-label="visto">✓</em>' : ''}</span><span class="ept"><b>${ep.episode_number}. ${esc(ep.name || '')}</b><small>${esc(info)}</small></span>`;
       if (futuro || !imdb) return `<div class="ep fut">${corpo}</div>`;
-      const href = IOS ? linkApp('tv', imdb) : linkNuvio('tv', imdb, tn, ep.episode_number, fr > 0 && !visto ? Number(p.position) : 0);
+      const href = linkTocar('tv', imdb, tn, ep.episode_number, fr > 0 && !visto ? Number(p.position) : 0, { ...infoFicha(), ep: ep.name || '' });
       return `<a class="ep${ehAlvo ? ' alvo' : ''}" href="${esc(href)}">${corpo}</a>`;
     }).join('') : '<p class="sub">Sem episódios no TMDB.</p>';
   };
@@ -673,7 +677,7 @@ async function continuarFilme(imdb) {
   try { l = (await linhasNuvio()).find(r => String(r.content_id) === imdb && r.season == null); } catch (_) {}
   const pos = Number(l?.position) || 0, dur = Number(l?.duration) || 0;
   if (!l || !pos || (dur && pos / dur >= 0.92) || !$('fNuvio')) return;
-  $('fNuvio').href = linkNuvio('movie', imdb, null, null, pos);
+  $('fNuvio').href = linkTocar('movie', imdb, null, null, pos);
   const falta = dur ? Math.round((dur - pos) / 60000) : 0;
   $('fNuvio').innerHTML = PLAY + 'Continuar' + (falta ? ` (faltam ${falta >= 60 ? Math.floor(falta / 60) + 'h' + String(falta % 60).padStart(2, '0') : falta + ' min'})` : '');
 }
@@ -1029,12 +1033,34 @@ function linkNuvio(midia, id, temporada = null, episodio = null, posicaoMs = 0) 
     + (midia === 'tv' && temporada != null && episodio ? `&ep=${+temporada}:${+episodio}` : '')
     + (posicaoMs > 0 ? `&pos=${Math.round(posicaoMs)}` : '');
 }
-// Antes de ir para o Nuvio, o Pipoca guarda onde estava; quando o Nuvio devolve (?voltou=1),
-// ele reabre a mesma aba e a mesma ficha.
+// ---------- Pipoca Player (teste): o Pipoca toca sozinho, com os add-ons da conta do Nuvio.
+// Liga e desliga na ficha ("Tocar no"); fica guardado neste aparelho.
+const PLAYER = 'player/';
+function usaPlayer() {
+  try { return localStorage.getItem('pipoca.player.usar') === '1'; } catch (_) { return false; }
+}
+function linkPlayer(midia, id, temporada = null, episodio = null, posicaoMs = 0, info = {}) {
+  const q = new URLSearchParams({ tipo: midia === 'tv' ? 'series' : 'movie', id });
+  if (midia === 'tv' && temporada != null && episodio) { q.set('s', +temporada); q.set('e', +episodio); }
+  if (posicaoMs > 0) q.set('pos', Math.round(posicaoMs));
+  if (info.nome) q.set('nome', info.nome);
+  if (info.ep) q.set('ep', info.ep);
+  if (info.fundo && /^https:\/\/image\.tmdb\.org\//.test(info.fundo)) q.set('fundo', info.fundo);
+  return PLAYER + '?' + q.toString();
+}
+const infoFicha = () => fichaAtual ? { nome: fichaAtual.titulo, fundo: img(fichaAtual.fundo, 'w1280') } : {};
+// O que o botão de tocar abre: o Pipoca Player (se ligado), o app do Nuvio no iPhone, ou o Nuvio do navegador.
+function linkTocar(midia, id, temporada = null, episodio = null, posicaoMs = 0, info = infoFicha()) {
+  if (usaPlayer()) return linkPlayer(midia, id, temporada, episodio, posicaoMs, info);
+  return IOS ? linkApp(midia, id) : linkNuvio(midia, id, temporada, episodio, posicaoMs);
+}
+// Antes de ir para o Nuvio (ou o Pipoca Player), o Pipoca guarda onde estava; quando volta
+// (?voltou=1), ele reabre a mesma aba e a mesma ficha.
 let fichaAtual = null;
 document.addEventListener('click', e => {
   const a = e.target.closest?.('a[href]');
-  if (!a || !String(a.getAttribute('href')).startsWith(NUVIO)) return;
+  const destino = a ? String(a.getAttribute('href')) : '';
+  if (!a || !(destino.startsWith(NUVIO) || destino.startsWith(PLAYER))) return;
   try { sessionStorage.setItem('pipoca.volta', JSON.stringify({ aba, ficha: $('fundo').hidden ? null : fichaAtual })); } catch (_) {}
 }, true);
 function voltouDoNuvio() {
@@ -1050,9 +1076,11 @@ function linkApp(midia, id) {
 }
 const PLAY = '<svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg>';
 function botoesNuvio(midia, id) {
-  if (!IOS) return `<a class="nuvio" id="fNuvio" href="${esc(linkNuvio(midia, id))}">${PLAY}Assistir no Nuvio</a>`;
+  const qual = `<div class="qualplayer"><span>Tocar no</span><button data-player="0" aria-pressed="${!usaPlayer()}">Nuvio</button><button data-player="1" aria-pressed="${usaPlayer()}">Pipoca Player <small>teste</small></button></div>`;
+  if (usaPlayer()) return `<a class="nuvio" id="fNuvio" href="${esc(linkPlayer(midia, id))}">${PLAY}Assistir</a>` + qual;
+  if (!IOS) return `<a class="nuvio" id="fNuvio" href="${esc(linkNuvio(midia, id))}">${PLAY}Assistir no Nuvio</a>` + qual;
   return `<a class="nuvio" id="fNuvio" href="${esc(linkApp(midia, id))}">${PLAY}Assistir no app do Nuvio</a>`
-    + `<a class="nuvioweb" id="fNuvioWeb" href="${esc(linkNuvio(midia, id))}">ou no Nuvio do navegador</a>`;
+    + `<a class="nuvioweb" id="fNuvioWeb" href="${esc(linkNuvio(midia, id))}">ou no Nuvio do navegador</a>` + qual;
 }
 // ---------- Continuar no Nuvio
 // Vem da conta do Nuvio, na nuvem: o que foi visto na TV, no iPhone ou no carro aparece aqui
@@ -1146,7 +1174,7 @@ async function nuvioItem(r) {
   const t = await nuvioTitulo(idNuvio, serie);
   if (!t || !t.nome) return null;
   // No navegador o link já pede o episódio e o ponto; o app do iPhone só aceita abrir o título.
-  const liga = (temporada, episodio, posMs) => IOS ? linkApp(serie ? 'tv' : 'movie', idNuvio) : linkNuvio(serie ? 'tv' : 'movie', idNuvio, temporada, episodio, posMs);
+  const liga = (temporada, episodio, posMs) => linkTocar(serie ? 'tv' : 'movie', idNuvio, temporada, episodio, posMs, { nome: t.nome, fundo: img(t.fundo, 'w1280') });
   if (!serie) {
     if (frac >= 0.92) return null;                       // filme terminado
     return { nome: t.nome, ep: '', prog: frac, imagem: img(t.fundo, 'w500') || '', link: liga(null, null, pos) };

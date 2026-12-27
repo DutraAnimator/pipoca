@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<title>Pipoca Player</title>
+<link rel="icon" href="../icons/icon-192.png">
+<style>
+:root{--fundo:#17080d;--painel:#26101a;--tinta:#fbeff2;--suave:#c9a9b4;--quero:#ff4d6d;--estrela:#ffd166;
+  --leg-tam:1;--leg-pos:8%;--leg-fundo:rgba(0,0,0,.55)}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:#000;color:var(--tinta);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#palco{position:fixed;inset:0;background:#000;user-select:none;-webkit-user-select:none}
+#palco.esconde{cursor:none}
+video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;background:#000}
+
+/* Legenda desenhada pelo Pipoca */
+#legenda{position:absolute;left:5%;right:5%;bottom:var(--leg-pos);text-align:center;pointer-events:none;
+  font-size:calc(clamp(18px,3.4vw,46px) * var(--leg-tam));line-height:1.25;font-weight:600;transition:bottom .15s}
+#legenda span{display:inline;padding:.08em .35em;background:var(--leg-fundo);border-radius:.18em;box-decoration-break:clone;-webkit-box-decoration-break:clone;
+  text-shadow:0 0 3px #000,0 0 3px #000,0 1px 2px #000}
+#palco.com-controles #legenda{bottom:max(var(--leg-pos), 128px)}
+
+/* Tela de abertura */
+#carregando{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:flex-end;padding:6vh 6vw;background:#000 center/cover no-repeat}
+#carregando::before{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,.25),rgba(23,8,13,.92) 70%,var(--fundo))}
+#carregando>*{position:relative}
+#carregando h1{margin:0;font-size:clamp(28px,5vw,64px);font-weight:900;line-height:1.05}
+#carregando .ep{margin:.4em 0 0;color:var(--suave);font-size:clamp(15px,1.8vw,22px)}
+#status{margin:1.4em 0 0;display:flex;align-items:center;gap:.7em;font-size:clamp(15px,1.7vw,21px)}
+#status .roda{width:22px;height:22px;border-radius:50%;border:3px solid rgba(255,255,255,.25);border-top-color:var(--quero);animation:gira 1s linear infinite;flex:none}
+#status.parado .roda{display:none}
+#detalhe{margin:.5em 0 0;color:var(--suave);font-size:14px;min-height:1.2em}
+.acoes{display:flex;gap:12px;flex-wrap:wrap;margin-top:1.4em}
+.btn{padding:12px 20px;border-radius:12px;background:rgba(255,255,255,.12);font-weight:700}
+.btn.forte{background:var(--quero);color:#fff}
+.btn:hover,.btn:focus-visible{background:rgba(255,255,255,.22);outline:none}
+.btn.forte:hover{filter:brightness(1.1);background:var(--quero)}
+@keyframes gira{to{transform:rotate(360deg)}}
+
+/* Controles */
+#controles{position:absolute;inset:0;display:flex;flex-direction:column;justify-content:space-between;opacity:1;transition:opacity .25s;pointer-events:none}
+#palco.esconde #controles{opacity:0}
+#controles>*{pointer-events:auto}
+.topo{display:flex;align-items:center;gap:14px;padding:max(14px,env(safe-area-inset-top)) 18px 40px;background:linear-gradient(180deg,rgba(0,0,0,.75),transparent)}
+.topo .titulo{flex:1;min-width:0}
+.topo .titulo b{display:block;font-size:clamp(16px,2vw,24px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.topo .titulo small{color:var(--suave);font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
+.base{padding:40px 18px max(14px,env(safe-area-inset-bottom));background:linear-gradient(0deg,rgba(0,0,0,.8),transparent)}
+.linha-tempo{display:flex;align-items:center;gap:12px;font-variant-numeric:tabular-nums;font-size:14px}
+#barra{flex:1;-webkit-appearance:none;appearance:none;height:6px;border-radius:3px;background:linear-gradient(90deg,var(--quero) var(--p,0%),rgba(255,255,255,.28) var(--p,0%));outline:none;cursor:pointer}
+#barra::-webkit-slider-thumb{-webkit-appearance:none;width:16px;height:16px;border-radius:50%;background:#fff;border:0}
+#barra::-moz-range-thumb{width:16px;height:16px;border-radius:50%;background:#fff;border:0}
+.botoes{display:flex;align-items:center;gap:4px;margin-top:8px}
+.botoes .vazio{flex:1}
+.ico{width:46px;height:46px;border-radius:50%;display:grid;place-items:center}
+.ico:hover,.ico:focus-visible{background:rgba(255,255,255,.15);outline:none}
+.ico svg{width:26px;height:26px;fill:#fff}
+.ico.grande svg{width:34px;height:34px}
+.rotulo{padding:10px 14px;border-radius:22px;font-weight:700;font-size:14px;display:flex;gap:6px;align-items:center}
+.rotulo:hover,.rotulo:focus-visible{background:rgba(255,255,255,.15);outline:none}
+.rotulo svg{width:20px;height:20px;fill:#fff}
+.rotulo.ligado{color:var(--estrela)}
+.rotulo.ligado svg{fill:var(--estrela)}
+#volume{width:90px;accent-color:#fff}
+@media (max-width:640px){#volume,.so-largo{display:none}.rotulo span{display:none}}
+
+/* Painéis (áudio, legendas, fontes) */
+#painel{position:absolute;right:16px;bottom:120px;width:min(440px,calc(100vw - 32px));max-height:min(70vh,640px);overflow:auto;background:rgba(23,8,13,.96);border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:14px;box-shadow:0 20px 60px rgba(0,0,0,.6)}
+#painel[hidden]{display:none}
+#painel h2{margin:4px 6px 10px;font-size:17px;display:flex;justify-content:space-between;align-items:center}
+#painel h3{margin:14px 6px 6px;font-size:13px;color:var(--suave);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.opcao{display:flex;width:100%;text-align:left;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:12px}
+.opcao:hover,.opcao:focus-visible{background:rgba(255,255,255,.08);outline:none}
+.opcao .marca{width:18px;flex:none;color:var(--quero);font-weight:900}
+.opcao .txt{flex:1;min-width:0}
+.opcao .txt b{display:block;font-size:15px}
+.opcao .txt small{display:block;color:var(--suave);font-size:12.5px;margin-top:2px;overflow:hidden;text-overflow:ellipsis}
+.opcao.atual .txt b{color:var(--estrela)}
+.ajuste{display:flex;align-items:center;justify-content:space-between;padding:8px 12px;gap:10px}
+.ajuste .par{display:flex;gap:6px;align-items:center}
+.ajuste .par button{min-width:40px;height:36px;border-radius:10px;background:rgba(255,255,255,.1);font-weight:800}
+.ajuste .par button:hover{background:rgba(255,255,255,.2)}
+.ajuste .valor{min-width:64px;text-align:center;font-variant-numeric:tabular-nums;color:var(--suave)}
+
+#aviso{position:absolute;left:50%;top:18%;transform:translateX(-50%);background:rgba(23,8,13,.92);padding:12px 18px;border-radius:14px;font-weight:600;max-width:80vw;text-align:center;opacity:0;transition:opacity .25s;pointer-events:none}
+#aviso.mostra{opacity:1}
+#tocar{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:110px;height:110px;border-radius:50%;background:var(--quero);display:grid;place-items:center;box-shadow:0 10px 40px rgba(0,0,0,.5)}
+#tocar svg{width:56px;height:56px;fill:#fff;margin-left:6px}
+#tocar[hidden]{display:none}
+#proximo{position:absolute;right:24px;bottom:130px;background:rgba(23,8,13,.95);border-radius:16px;padding:16px 18px;max-width:360px}
+#proximo[hidden]{display:none}
+#proximo p{margin:0 0 12px;font-weight:700}
+#espera{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:64px;height:64px;border-radius:50%;border:5px solid rgba(255,255,255,.2);border-top-color:#fff;animation:gira 1s linear infinite;pointer-events:none}
+#espera[hidden]{display:none}
+</style>
+</head>
+<body>
+<div id="palco">
+  <video id="video" playsinline preload="auto"></video>
+  <div id="legenda" aria-live="off"></div>
+  <div id="espera" hidden></div>
+
+  <div id="controles" hidden>
+    <div class="topo">
+      <button class="ico" id="bVoltar" title="Voltar ao Pipoca (Esc)"><svg viewBox="0 0 24 24"><path d="M15.4 7.4 14 6l-6 6 6 6 1.4-1.4L10.8 12z"/></svg></button>
+      <div class="titulo"><b id="tTitulo"></b><small id="tSub"></small></div>
+      <button class="rotulo" id="bFontes" title="Trocar de fonte"><svg viewBox="0 0 24 24"><path d="M4 6h16v2H4zm0 5h16v2H4zm0 5h10v2H4z"/></svg><span>Fontes</span></button>
+    </div>
+    <div class="base">
+      <div class="linha-tempo">
+        <span id="agora">0:00</span>
+        <input type="range" id="barra" min="0" max="1000" value="0" step="1" aria-label="Posição">
+        <span id="total">0:00</span>
+      </div>
+      <div class="botoes">
+        <button class="ico" id="bVolta10" title="Voltar 10 s (←)"><svg viewBox="0 0 24 24"><path d="M12 5V1L7 6l5 5V7a6 6 0 1 1-6 6H4a8 8 0 1 0 8-8z"/><text x="12" y="16" font-size="6.5" text-anchor="middle" fill="#fff" font-weight="700">10</text></svg></button>
+        <button class="ico grande" id="bPlay" title="Tocar / pausar (espaço)"><svg viewBox="0 0 24 24" id="icPlay"><path d="M8 5v14l11-7z"/></svg></button>
+        <button class="ico" id="bAvanca10" title="Avançar 10 s (→)"><svg viewBox="0 0 24 24"><path d="M12 5V1l5 5-5 5V7a6 6 0 1 0 6 6h2a8 8 0 1 1-8-8z"/><text x="12" y="16" font-size="6.5" text-anchor="middle" fill="#fff" font-weight="700">10</text></svg></button>
+        <button class="ico so-largo" id="bMudo" title="Som (M)"><svg viewBox="0 0 24 24" id="icSom"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3A4.5 4.5 0 0 0 14 8v8a4.5 4.5 0 0 0 2.5-4z"/></svg></button>
+        <input type="range" id="volume" min="0" max="1" step="0.05" value="1" aria-label="Volume">
+        <span class="vazio"></span>
+        <button class="rotulo" id="bAudio" title="Áudio"><svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0-9 9v7a2 2 0 0 0 2 2h3v-8H5v-1a7 7 0 0 1 14 0v1h-3v8h3a2 2 0 0 0 2-2v-7a9 9 0 0 0-9-9z"/></svg><span>Áudio</span></button>
+        <button class="rotulo" id="bLegendas" title="Legendas (L)"><svg viewBox="0 0 24 24"><path d="M20 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zM6 10h2v2H6zm0 4h8v2H6zm10 2h-2v-2h2zm2-4h-8v-2h8z"/></svg><span>Legendas</span></button>
+        <button class="rotulo" id="bProximo" title="Próximo episódio (N)" hidden><svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg><span>Próximo</span></button>
+        <button class="ico" id="bTela" title="Tela cheia (F)"><svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg></button>
+      </div>
+    </div>
+  </div>
+
+  <div id="carregando">
+    <h1 id="cTitulo">Pipoca</h1>
+    <p class="ep" id="cSub"></p>
+    <div id="status"><span class="roda"></span><span id="statusTxt">Abrindo…</span></div>
+    <p id="detalhe"></p>
+    <div class="acoes" id="cAcoes"></div>
+  </div>
+
+  <div id="painel" hidden></div>
+  <div id="proximo" hidden></div>
+  <button id="tocar" hidden title="Tocar"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
+  <div id="aviso"></div>
+</div>
+<script type="module" src="player.js"></script>
+</body>
+</html>

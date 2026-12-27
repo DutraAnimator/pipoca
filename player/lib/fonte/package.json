@@ -1,0 +1,1 @@
+{"name":"pipoca-audio-compat","private":true,"type":"module","dependencies":{"@mediabunny/aac-encoder":"^1.66.8","@mediabunny/ac3":"^1.66.8","@mediabunny/dts":"^1.66.8","@mediabunny/truehd":"^1.66.8","esbuild":"^0.28.2","mediabunny":"^1.66.8"}}
