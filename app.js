@@ -489,7 +489,20 @@ addEventListener('keydown', e => {
 // ---------- Folhas: ficha, nota, perfis
 let voltaFoco = null;
 function abre(html) { voltaFoco = document.activeElement; $('sheet').innerHTML = html; $('fundo').hidden = false; $('sheet').scrollTop = 0; setTimeout(() => $('sheet').querySelector('button')?.focus(), 30); }
-function fecha() { $('fundo').hidden = true; $('sheet').innerHTML = ''; voltaFoco?.focus?.(); }
+function fecha() { $('fundo').hidden = true; $('sheet').innerHTML = ''; pilhaTelas = []; telaAtual = null; fichaAtual = null; voltaFoco?.focus?.(); }
+// Ficha → semelhante → diretor → filme… o botão ‹ volta pela mesma trilha.
+let pilhaTelas = [], telaAtual = null;
+function empilha(nova, voltando) {
+  if (!voltando && telaAtual && !$('fundo').hidden) pilhaTelas.push(telaAtual);
+  telaAtual = nova;
+}
+function voltaTela() {
+  const v = pilhaTelas.pop();
+  if (!v) return fecha();
+  telaAtual = null;
+  if (v.ficha) abreFicha(v.ficha, true); else if (v.pessoa) abrePessoa(v.pessoa.id, v.pessoa.nome, v.pessoa.papel, true);
+}
+const BOTAO_VOLTA = () => pilhaTelas.length ? '<button class="fechar volta" id="fVolta" aria-label="Voltar"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>' : '';
 $('fundo').addEventListener('click', e => { if (e.target === $('fundo')) fecha(); });
 
 const duracao = d => {
@@ -504,10 +517,11 @@ const linhaCasa = x => {
   const media = notas.length ? ' · média da casa ' + (notas.reduce((a, b) => a + b, 0) / notas.length).toFixed(1).replace('.', ',') : '';
   return esc(quem.map(([p, v]) => nome(p) + ' ' + (v.status === 'quero' ? 'quer ver' : v.status === 'visto' ? (v.nota ? 'deu ' + v.nota : 'já viu') + (reveria(p, kx(x)) ? ' e veria de novo' : '') : 'não tem interesse')).join(' · ') + media);
 };
-function abreFicha(x) {
+function abreFicha(x, voltando = false) {
+  empilha({ ficha: { ...x } }, voltando);
   const meu = minha(x);
   const yt = 'https://www.youtube.com/results?search_query=' + encodeURIComponent((x.orig || x.titulo) + ' ' + (x.ano || '') + ' trailer');
-  abre(`<div class="capa" id="fCapa">${capaHTML(x, 'w500', true)}<div class="sombra"></div><button class="fechar" id="fx" aria-label="Fechar"><svg width="20" height="20" viewBox="0 0 24 24" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  abre(`<div class="capa" id="fCapa">${capaHTML(x, 'w500', true)}<div class="sombra"></div>${BOTAO_VOLTA()}<button class="fechar" id="fx" aria-label="Fechar"><svg width="20" height="20" viewBox="0 0 24 24" stroke="#fff" stroke-width="2.4" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
     <div class="cap"><h2>${esc(x.titulo)}</h2><p class="meta" id="fMeta">${meta(x)}</p><p class="ext" data-k="${esc(chave(x))}" data-todas="1"></p></div></div>
     <div class="corpo">
       <p class="orig" id="fOrig">${x.orig && x.orig !== x.titulo ? 'Título original: ' + esc(x.orig) : ''}</p>
@@ -520,8 +534,12 @@ function abreFicha(x) {
       ${meu?.status === 'quero' ? `<p style="margin:10px 0 0;text-align:center"><button class="chip" id="meuProx" aria-pressed="${proximos[eu] === x.midia + '|' + x.id}" style="${proximos[eu] === x.midia + '|' + x.id ? '' : 'color:var(--star)'}">${proximos[eu] === x.midia + '|' + x.id ? '⭐ É o seu próximo na TV' : '⭐ Meu próximo'}</button></p>` : ''}
       ${meu?.status === 'visto' ? `<p style="margin:10px 0 0;text-align:center"><button class="chip" id="mudaNota" style="color:var(--star)">${meu.nota ? 'Sua nota: ' + meu.nota + ' de 5' + (reveria(eu, kx(x)) ? ' · veria de novo' : '') + '. Mudar' : reveria(eu, kx(x)) ? 'Veria de novo. Dar uma nota' : 'Dar uma nota'}</button></p>` : ''}
       <p class="nacasa">${linhaCasa(x)}</p>
+      <div id="fEps"></div>
+      <div id="fSemelhantes"></div>
     </div>`);
+  fichaAtual = { ...x };
   $('fx').onclick = fecha;
+  if ($('fVolta')) $('fVolta').onclick = voltaTela;
   const mn = $('mudaNota'); if (mn) mn.onclick = () => abreNota(x);
   const mp = $('meuProx'); if (mp) mp.onclick = async () => {
     const v = x.midia + '|' + x.id;
@@ -559,9 +577,9 @@ async function carregaDetalhes(x) {
     if (!$('fSin')) return;
     $('fSin').textContent = sin || 'Sem sinopse no TMDB.';
     x.sinopse = sin || '';
-    const dir = x.midia === 'movie' ? (d.credits?.crew || []).filter(c => c.job === 'Director').map(c => c.name) : (d.created_by || []).map(c => c.name);
+    const dir = x.midia === 'movie' ? (d.credits?.crew || []).filter(c => c.job === 'Director') : (d.created_by || []);
     const elenco = (d.credits?.cast || []).slice(0, 12);
-    $('fMais').innerHTML = (dir.length ? `<h4>${x.midia === 'movie' ? 'Direção' : 'Criação'}</h4><p style="margin:0">${esc(dir.join(', '))}</p>` : '')
+    $('fMais').innerHTML = (dir.length ? `<h4>${x.midia === 'movie' ? 'Direção' : 'Criação'}</h4><p class="pessoas">${dir.map(c => `<button class="pessoa-l" data-pessoa="${+c.id}" data-papel="${x.midia === 'movie' ? 'dir' : 'cria'}">${esc(c.name)}</button>`).join('<span>, </span>')}</p>` : '')
       + (elenco.length ? `<h4>${tem(x, 16) ? 'Vozes' : 'Elenco'}</h4><div class="elenco">${elenco.map(c => {
         const f = img(c.profile_path, 'w185');
         const ini = esc(String(c.name || '').split(' ').map(s => s[0]).slice(0, 2).join(''));
@@ -570,10 +588,108 @@ async function carregaDetalhes(x) {
     const vids = (d.videos?.results || []).filter(v => v.site === 'YouTube' && /^[\w-]{6,20}$/.test(v.key) && (v.type === 'Trailer' || v.type === 'Teaser'));
     vids.sort((a, b) => (a.iso_639_1 === 'en' ? 0 : 1) - (b.iso_639_1 === 'en' ? 0 : 1) || (a.type === 'Trailer' ? 0 : 1) - (b.type === 'Trailer' ? 0 : 1));
     if (vids[0] && $('fTrailer')) $('fTrailer').href = 'https://www.youtube.com/watch?v=' + vids[0].key;
+    $('fMais').querySelectorAll('[data-pessoa]').forEach(b => b.onclick = () => abrePessoa(+b.dataset.pessoa, b.textContent, b.dataset.papel, x));
+    if (x.midia === 'tv') episodiosFicha(x, d, imdb).catch(() => {});
+    else if (imdb && !IOS) continuarFilme(imdb);
+    semelhantesFicha(x).catch(() => {});
   } catch (e) {
     if (chave(x) === k && $('fSin') && !x.sinopse) $('fSin').textContent = 'Não consegui carregar os detalhes agora.';
   }
 }
+// ---------- Na ficha: episódios, continuar, semelhantes e filmes do diretor
+// Série: temporadas e episódios do TMDB, com o que já foi visto (ou está pela metade) na conta
+// do Nuvio. Cada episódio é um Play direto no Nuvio; o botão principal continua de onde parou.
+async function episodiosFicha(x, d, imdb) {
+  const box = $('fEps'); if (!box) return;
+  const temps = (d.seasons || []).filter(t => t.season_number > 0 && t.episode_count > 0);
+  if (!temps.length) return;
+  let linhas = [];
+  if (imdb) { try { linhas = (await linhasNuvio()).filter(l => String(l.content_id) === imdb && l.season != null); } catch (_) {} }
+  if (!$('fEps') || chave(fichaAtual || {}) !== chave(x)) return;
+  const prog = new Map(linhas.map(l => [`${+l.season}:${+l.episode}`, l]));
+  const fracDe = l => l && Number(l.duration) > 0 ? Math.min(1, Number(l.position) / Number(l.duration)) : 0;
+  const ult = linhas.slice().sort((a, b) => Number(b.last_watched) - Number(a.last_watched))[0];
+  let alvo = null;
+  if (ult) {
+    alvo = fracDe(ult) < 0.9
+      ? { t: +ult.season, e: +ult.episode, pos: Number(ult.position) || 0 }
+      : { t: +ult.season, e: +ult.episode + 1, prox: true };
+    const ts = temps.find(t => t.season_number === alvo.t);
+    if (alvo.prox && ts && alvo.e > ts.episode_count) {
+      const nt = temps.find(t => t.season_number > alvo.t);
+      alvo = nt ? { t: nt.season_number, e: 1, prox: true } : null;
+    }
+  }
+  const principal = alvo || { t: temps[0].season_number, e: 1 };
+  if (imdb && !IOS && $('fNuvio')) {
+    $('fNuvio').href = linkNuvio('tv', imdb, principal.t, principal.e, principal.pos || 0);
+    $('fNuvio').innerHTML = PLAY + (alvo && !alvo.prox ? 'Continuar ' : 'Assistir ') + sxe(principal.t, principal.e);
+  }
+  if (imdb && $('fNuvioWeb')) $('fNuvioWeb').href = linkNuvio('tv', imdb, principal.t, principal.e, principal.pos || 0);
+  let mostrando = principal.t;
+  const desenha = async tn => {
+    mostrando = tn;
+    box.innerHTML = `<h4>Episódios</h4><div class="fil temps">${temps.map(t => `<button class="chip" data-t="${t.season_number}" aria-pressed="${t.season_number === tn}">Temporada ${t.season_number}</button>`).join('')}</div><div class="eps"><p class="sub">Carregando…</p></div>`;
+    box.querySelectorAll('[data-t]').forEach(b => b.onclick = () => desenha(+b.dataset.t));
+    const temp = await nuvioTemporada(x.id, tn);
+    if (!$('fEps') || mostrando !== tn || chave(fichaAtual || {}) !== chave(x)) return;
+    const hoje = new Date().toISOString().slice(0, 10);
+    const eps = temp?.episodes || [];
+    box.querySelector('.eps').innerHTML = eps.length ? eps.map(ep => {
+      const p = prog.get(`${tn}:${ep.episode_number}`), fr = fracDe(p), visto = fr >= 0.9;
+      const futuro = !ep.air_date || ep.air_date > hoje;
+      const ehAlvo = alvo && alvo.t === tn && alvo.e === ep.episode_number;
+      const foto = img(ep.still_path, 'w300');
+      const info = futuro ? (ep.air_date ? 'Estreia ' + ep.air_date.slice(8, 10) + '/' + ep.air_date.slice(5, 7) : 'Sem data')
+        : [ehAlvo ? (alvo.prox ? 'Próximo' : 'Continuar') : '', ep.runtime ? ep.runtime + ' min' : ''].filter(Boolean).join(' · ');
+      const corpo = `<span class="epi">${foto ? `<img src="${foto}" alt="" loading="lazy">` : ''}${fr > 0 && !visto ? `<i style="width:${Math.max(4, Math.round(fr * 100))}%"></i>` : ''}${visto ? '<em aria-label="visto">✓</em>' : ''}</span><span class="ept"><b>${ep.episode_number}. ${esc(ep.name || '')}</b><small>${esc(info)}</small></span>`;
+      if (futuro || !imdb) return `<div class="ep fut">${corpo}</div>`;
+      const href = IOS ? linkApp('tv', imdb) : linkNuvio('tv', imdb, tn, ep.episode_number, fr > 0 && !visto ? Number(p.position) : 0);
+      return `<a class="ep${ehAlvo ? ' alvo' : ''}" href="${esc(href)}">${corpo}</a>`;
+    }).join('') : '<p class="sub">Sem episódios no TMDB.</p>';
+  };
+  await desenha(mostrando);
+}
+// Filme pela metade na conta: o Play continua de onde parou.
+async function continuarFilme(imdb) {
+  let l = null;
+  try { l = (await linhasNuvio()).find(r => String(r.content_id) === imdb && r.season == null); } catch (_) {}
+  const pos = Number(l?.position) || 0, dur = Number(l?.duration) || 0;
+  if (!l || !pos || (dur && pos / dur >= 0.92) || !$('fNuvio')) return;
+  $('fNuvio').href = linkNuvio('movie', imdb, null, null, pos);
+  const falta = dur ? Math.round((dur - pos) / 60000) : 0;
+  $('fNuvio').innerHTML = PLAY + 'Continuar' + (falta ? ` (faltam ${falta >= 60 ? Math.floor(falta / 60) + 'h' + String(falta % 60).padStart(2, '0') : falta + ' min'})` : '');
+}
+async function semelhantesFicha(x) {
+  const lista = async caminho => ((await tmdb(caminho).catch(() => null))?.results || []).map(i => norm(i, x.midia)).filter(Boolean);
+  let it = await lista(`/${x.midia}/${x.id}/recommendations`);
+  if (it.length < 6) it = it.concat(await lista(`/${x.midia}/${x.id}/similar`));
+  const ja = new Set();
+  it = it.filter(i => i.poster && i.id !== x.id && !ja.has(i.id) && ja.add(i.id)).slice(0, 15);
+  if (!it.length || !$('fSemelhantes') || chave(fichaAtual || {}) !== chave(x)) return;
+  $('fSemelhantes').innerHTML = `<h4>Títulos semelhantes</h4><div class="fil">${it.map((i, n) => `<button class="pc" data-sem="${n}"><span class="th">${capaHTML(i, 'w185')}</span><b>${esc(i.titulo)}</b><small>${[i.ano, tipo(i)].filter(Boolean).map(esc).join(' · ')}</small></button>`).join('')}</div>`;
+  $('fSemelhantes').querySelectorAll('[data-sem]').forEach(b => b.onclick = () => abreFicha({ ...it[+b.dataset.sem] }));
+}
+// Toque no nome do diretor (ou de quem criou a série): a lista de trabalhos dele.
+async function abrePessoa(id, nomePessoa, papel, voltando = false) {
+  empilha({ pessoa: { id, nome: nomePessoa, papel } }, voltando);
+  fichaAtual = null;
+  abre(`<div class="box pessoa-box" style="position:relative">${BOTAO_VOLTA().replace('fechar volta', 'fechar volta solta')}<h3>${esc(nomePessoa)}</h3><p>${papel === 'dir' ? 'Filmes e séries que dirigiu' : 'Séries e filmes que criou ou dirigiu'}</p><div class="grade" id="pGrade"><p class="sub">Carregando…</p></div><div class="lin"><button id="pFecha">Fechar</button></div></div>`);
+  if ($('fVolta')) $('fVolta').onclick = voltaTela;
+  $('pFecha').onclick = fecha;
+  let c = null;
+  try { c = await tmdb(`/person/${id}/combined_credits`); } catch (_) {}
+  if (!$('pGrade') || telaAtual?.pessoa?.id !== id) return;
+  const funcoes = papel === 'dir' ? ['Director'] : ['Creator', 'Director'];
+  const ja = new Set();
+  const it = (c?.crew || []).filter(k => funcoes.includes(k.job))
+    .map(k => norm(k, k.media_type)).filter(i => i && !ja.has(chave(i)) && ja.add(chave(i)))
+    .sort((a, b) => (b.ano || 0) - (a.ano || 0));
+  $('pGrade').innerHTML = it.length ? it.map((i, n) => `<button class="pc" data-tr="${n}"><span class="th">${capaHTML(i, 'w185')}</span><b>${esc(i.titulo)}</b><small>${[i.ano, tipo(i)].filter(Boolean).map(esc).join(' · ')}</small></button>`).join('')
+    : '<p class="sub">Não achei os trabalhos no TMDB.</p>';
+  $('pGrade').querySelectorAll('[data-tr]').forEach(b => b.onclick = () => abreFicha({ ...it[+b.dataset.tr] }));
+}
+
 async function mudaRever(x, quer) {
   const k = kx(x), antes = new Set(rever[eu] || []);
   const novo = new Set(antes); quer ? novo.add(k) : novo.delete(k);
@@ -891,8 +1007,23 @@ $('lista').addEventListener('click', abrePorLinha);
 // O Pipoca escolhe; o Nuvio é o player: abre direto na lista de fontes do filme
 // (na série, do próximo episódio). No iPhone continua dentro do app do Pipoca.
 const NUVIO = 'nuvio/';
-function linkNuvio(midia, id) {
-  return NUVIO + '?abrir=' + encodeURIComponent(`nuvio://detail/${midia === 'tv' ? 'series' : 'movie'}/${id}`) + '&tocar=1';
+function linkNuvio(midia, id, temporada = null, episodio = null, posicaoMs = 0) {
+  return NUVIO + '?abrir=' + encodeURIComponent(`nuvio://detail/${midia === 'tv' ? 'series' : 'movie'}/${id}`) + '&tocar=1'
+    + (midia === 'tv' && temporada != null && episodio ? `&ep=${+temporada}:${+episodio}` : '')
+    + (posicaoMs > 0 ? `&pos=${Math.round(posicaoMs)}` : '');
+}
+// Antes de ir para o Nuvio, o Pipoca guarda onde estava; quando o Nuvio devolve (?voltou=1),
+// ele reabre a mesma aba e a mesma ficha.
+let fichaAtual = null;
+document.addEventListener('click', e => {
+  const a = e.target.closest?.('a[href]');
+  if (!a || !String(a.getAttribute('href')).startsWith(NUVIO)) return;
+  try { sessionStorage.setItem('pipoca.volta', JSON.stringify({ aba, ficha: $('fundo').hidden ? null : fichaAtual })); } catch (_) {}
+}, true);
+function voltouDoNuvio() {
+  if (!new URLSearchParams(location.search).has('voltou')) return null;
+  try { history.replaceState(history.state, '', location.pathname + location.hash); } catch (_) {}
+  try { const v = JSON.parse(sessionStorage.getItem('pipoca.volta') || 'null'); sessionStorage.removeItem('pipoca.volta'); return v || {}; } catch (_) { return {}; }
 }
 // No iPhone o Nuvio é o app de verdade: o botão abre o título nele (nuvio://).
 // O Nuvio do navegador fica como segunda opção, para quem ainda não tem o app.
@@ -932,7 +1063,7 @@ function continuarCopia() {
 }
 const sxe = (t, e) => `S${String(t).padStart(2, '0')}E${String(e).padStart(2, '0')}`;
 
-let nuvioNuvem = null, nuvioNuvemEm = 0, nuvioNuvemRodando = false;
+let nuvioNuvem = null, nuvioNuvemEm = 0, nuvioLinhas = null;
 const nuvioTmdb = new Map();
 
 async function nuvioConfig() {
@@ -997,17 +1128,18 @@ async function nuvioItem(r) {
   const frac = dur > 0 ? Math.min(1, pos / dur) : 0;
   const t = await nuvioTitulo(idNuvio, serie);
   if (!t || !t.nome) return null;
-  const link = (IOS ? linkApp : linkNuvio)(serie ? 'tv' : 'movie', idNuvio);
+  // No navegador o link já pede o episódio e o ponto; o app do iPhone só aceita abrir o título.
+  const liga = (temporada, episodio, posMs) => IOS ? linkApp(serie ? 'tv' : 'movie', idNuvio) : linkNuvio(serie ? 'tv' : 'movie', idNuvio, temporada, episodio, posMs);
   if (!serie) {
     if (frac >= 0.92) return null;                       // filme terminado
-    return { nome: t.nome, ep: '', prog: frac, imagem: img(t.fundo, 'w500') || '', link };
+    return { nome: t.nome, ep: '', prog: frac, imagem: img(t.fundo, 'w500') || '', link: liga(null, null, pos) };
   }
   let s = Number(r.season), e = Number(r.episode);
-  if (!(s >= 0 && e >= 1)) return { nome: t.nome, ep: '', prog: frac, imagem: img(t.fundo, 'w500') || '', link };
+  if (!(s >= 0 && e >= 1)) return { nome: t.nome, ep: '', prog: frac, imagem: img(t.fundo, 'w500') || '', link: liga() };
   let temp = await nuvioTemporada(t.id, s);
   if (frac < 0.9) {
     const atual = temp?.episodes?.find(x => x.episode_number === e);
-    return { nome: t.nome, ep: sxe(s, e), prog: frac, imagem: img(atual?.still_path, 'w300') || img(t.fundo, 'w500') || '', link };
+    return { nome: t.nome, ep: sxe(s, e), prog: frac, imagem: img(atual?.still_path, 'w300') || img(t.fundo, 'w500') || '', link: liga(s, e, pos) };
   }
   // episódio terminado: o próximo
   let prox = temp?.episodes?.find(x => x.episode_number === e + 1);
@@ -1021,11 +1153,17 @@ async function nuvioItem(r) {
     ? ' · estreia ' + prox.air_date.slice(8, 10) + '/' + prox.air_date.slice(5, 7) : '';
   if (!prox.air_date && !estreia) return null;           // sem data: ainda não anunciado
   return { nome: t.nome, ep: 'Próximo: ' + sxe(s, prox.episode_number) + estreia, prog: 0,
-    imagem: img(prox.still_path, 'w300') || img(t.fundo, 'w500') || '', link };
+    imagem: img(prox.still_path, 'w300') || img(t.fundo, 'w500') || '', link: liga(s, prox.episode_number) };
 }
-async function atualizaNuvioNuvem() {
-  if (DEMO || nuvioNuvemRodando || Date.now() - nuvioNuvemEm < 20000) return;
-  nuvioNuvemRodando = true;
+let nuvioPromessa = null;
+function atualizaNuvioNuvem(forcar = false) {
+  if (DEMO) return Promise.resolve();
+  if (nuvioPromessa) return nuvioPromessa;
+  if (!forcar && Date.now() - nuvioNuvemEm < 20000) return Promise.resolve();
+  nuvioPromessa = buscaNuvioNuvem().finally(() => { nuvioPromessa = null; });
+  return nuvioPromessa;
+}
+async function buscaNuvioNuvem() {
   try {
     const cfg = await nuvioConfig();
     const at = await nuvioLogin(cfg);
@@ -1038,6 +1176,7 @@ async function atualizaNuvioNuvem() {
     if (!r.ok) return;
     const linhas = await r.json();
     if (!Array.isArray(linhas)) return;
+    nuvioLinhas = linhas;
     // o mais recente de cada título
     const porTitulo = new Map();
     for (const l of linhas) {
@@ -1050,7 +1189,12 @@ async function atualizaNuvioNuvem() {
     nuvioNuvem = itens;
     nuvioNuvemEm = Date.now();
     if (aba === 'casa' && $('nuvioCont')) desenhaNuvio(false);
-  } catch (e) {} finally { nuvioNuvemRodando = false; }
+  } catch (e) {}
+}
+// As linhas da conta (progresso de cada título e episódio), buscando de novo se estiverem velhas.
+async function linhasNuvio() {
+  await atualizaNuvioNuvem();
+  return nuvioLinhas || [];
 }
 function desenhaNuvio(buscar = true) {
   const itens = nuvioNuvem || continuarCopia();
@@ -1256,7 +1400,10 @@ async function iniciar() {
 function abreApp() {
   mostra('telaApp');
   $('avisoDemo').hidden = !DEMO;
-  desenhaQuem(); desenhaFiltros(); desenhaGeneros(); vaiPara('descobrir'); reiniciaFila();
+  const volta = voltouDoNuvio();
+  desenhaQuem(); desenhaFiltros(); desenhaGeneros();
+  vaiPara(volta && ABAS.includes(volta.aba) ? volta.aba : 'descobrir'); reiniciaFila();
+  if (volta?.ficha?.midia && volta.ficha.id) abreFicha(volta.ficha);
   titulosEmIngles().finally(() => ligaParaVoce());
 }
 

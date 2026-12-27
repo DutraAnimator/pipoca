@@ -24,6 +24,9 @@ hospedado aqui para abrir no navegador do carro e do celular, junto com o Pipoca
     Remux > Blu-ray > WEB-DL, legenda em português (ou lançamento brasileiro) > inglês, maior bitrate. Fontes ainda baixando (⏳)
     e CAM nunca. Só vale para esse título; o resto segue os ajustes de reprodução automática do perfil.
     Código em `js/core/streams/pipocaAutoPlay.js` (no patch).
+  - **o Nuvio como player do Pipoca**: com `&tocar=1` o Nuvio vai direto à reprodução (o mesmo caminho do "Continuar
+    assistindo"), sem a página do título. `&ep=T:E` escolhe o episódio da série e `&pos=ms` o ponto de onde começar.
+    Voltar do player ou da lista de fontes sai do Nuvio e volta para o Pipoca (`../?voltou=1`).
   - **no celular**, a tela é desenhada como uma TV de 1600 px reduzida, com o celular deitado; em pé aparece "Vire o celular de lado"
     (script e estilo no começo do `index.html`).
 - Não é um app oficial hospedado pelo Nuvio; todo o crédito é dos autores do projeto.

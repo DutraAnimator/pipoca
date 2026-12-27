@@ -45,12 +45,12 @@ index 4134966..73dd404 100644
      <!-- Tizen fast path: deferred scripts keep document order but no longer
           parser-block first paint / focus-engine init on single-core TVs.
 diff --git a/js/app.js b/js/app.js
-index 96d7d11..59d5c74 100644
+index 96d7d11..1a167e1 100644
 --- a/js/app.js
 +++ b/js/app.js
 @@ -1,4 +1,5 @@
  import "./ui/components/serverWatchedNotice.js";
-+import { marcarTituloPipoca } from "./core/streams/pipocaAutoPlay.js";
++import { marcarTituloPipoca, marcarPedidoPipoca } from "./core/streams/pipocaAutoPlay.js";
  import { MediaServerSyncService } from "./core/profile/mediaServerSyncService.js";
  import { installCustomPosterFallback } from "./core/poster/customPoster.js";
  import { installWebOsImgurImageFallback } from "./core/media/imageProxy.js";
@@ -62,7 +62,7 @@ index 96d7d11..59d5c74 100644
    openPendingLaunchDeepLink,
    takeTizenLaunchDeepLink,
    takeWebOsLaunchDeepLink
-@@ -853,6 +855,38 @@ function setupProviderCredentialForegroundLifecycle() {
+@@ -853,6 +855,46 @@ function setupProviderCredentialForegroundLifecycle() {
    window.addEventListener("focus", requestAfterBackground);
  }
  
@@ -90,6 +90,14 @@ index 96d7d11..59d5c74 100644
 +    markPendingLaunchPlayOnLoad();
 +    // Pipoca: este título toca sozinho na melhor fonte (core/streams/pipocaAutoPlay.js).
 +    marcarTituloPipoca(alvo);
++    // ...e, numa série, o episódio que o Pipoca escolheu (&ep=3:6), de onde parou (&pos=ms).
++    try {
++      const busca = new URLSearchParams(window.location.search);
++      const [temporada, episodio] = String(busca.get("ep") || "").split(":");
++      marcarPedidoPipoca({ temporada: temporada ?? null, episodio, posicaoMs: busca.get("pos") });
++    } catch (_error) {
++      // sem episódio: o Nuvio escolhe o próximo, como antes
++    }
 +  }
 +  try {
 +    window.history.replaceState(window.history.state, "", window.location.pathname + window.location.hash);
@@ -101,7 +109,7 @@ index 96d7d11..59d5c74 100644
  /**
   * Samsung Tizen title deep links: the link a launch carries waits through startup, as on webOS. An app opened again
   * while it runs gets an appcontrol event on the same page, with the new request.
-@@ -1015,6 +1049,7 @@ async function bootstrapApp() {
+@@ -1015,6 +1057,7 @@ async function bootstrapApp() {
    setupProviderCredentialForegroundLifecycle();
    setupTizenPlaybackLifecycle();
    setupTizenAppControlLifecycle();
@@ -110,10 +118,16 @@ index 96d7d11..59d5c74 100644
    setupWebOsAppLifecycle();
  
 diff --git a/js/core/deeplink/launchDeepLink.js b/js/core/deeplink/launchDeepLink.js
-index 963d258..e756284 100644
+index 963d258..9bce290 100644
 --- a/js/core/deeplink/launchDeepLink.js
 +++ b/js/core/deeplink/launchDeepLink.js
-@@ -112,6 +112,12 @@ export function hasPendingLaunchDeepLink() {
+@@ -1,4 +1,5 @@
+ import { parseTitleDeepLink } from "./deepLinkParser.js";
++import { lerPedidoPipoca } from "../streams/pipocaAutoPlay.js";
+ 
+ /**
+  * Title deep links for the Smart TV apps, the web side of the Android TV app's title links (launchSingleTop).
+@@ -112,6 +113,12 @@ export function hasPendingLaunchDeepLink() {
   * @param {Set<string>} startupRoutes routes the link waits through (authentication, profiles, setup)
   * @returns {Promise<boolean>} whether it navigated
   */
@@ -126,19 +140,33 @@ index 963d258..e756284 100644
  export async function openPendingLaunchDeepLink(router, startupRoutes) {
    const current = router.getCurrent();
    if (
-@@ -131,9 +137,11 @@ export async function openPendingLaunchDeepLink(router, startupRoutes) {
+@@ -131,11 +138,21 @@ export async function openPendingLaunchDeepLink(router, startupRoutes) {
    ) {
      return true;
    }
+-  await router.navigate(
+-    "detail",
+-    { itemId: link.id, itemType: link.type },
+-    current === "detail" ? { replaceHistory: true } : undefined
+-  );
 +  const playOnLoad = pendingPlayOnLoad;
 +  pendingPlayOnLoad = false;
-   await router.navigate(
-     "detail",
--    { itemId: link.id, itemType: link.type },
-+    playOnLoad ? { itemId: link.id, itemType: link.type, playOnLoad: true } : { itemId: link.id, itemType: link.type },
-     current === "detail" ? { replaceHistory: true } : undefined
-   );
++  let params = { itemId: link.id, itemType: link.type };
++  if (playOnLoad) {
++    // Pipoca: o Nuvio é só o player. O mesmo caminho do "Continuar assistindo" abre a
++    // reprodução do filme ou do episódio pedido sem parar na página do título.
++    const pedido = lerPedidoPipoca();
++    params = {
++      ...params,
++      autoOpenContinueWatching: true,
++      ...(pedido?.temporada != null && pedido?.episodio ? { resumeSeason: pedido.temporada, resumeEpisode: pedido.episodio } : {}),
++      ...(pedido?.posicaoMs ? { resumeProgressMs: pedido.posicaoMs } : {})
++    };
++  }
++  await router.navigate("detail", params, current === "detail" ? { replaceHistory: true } : undefined);
    return true;
+ }
+ 
 diff --git a/js/core/player/playerController.js b/js/core/player/playerController.js
 index b18976c..b4840ba 100644
 --- a/js/core/player/playerController.js
@@ -347,10 +375,10 @@ index 0000000..533c572
 +}
 diff --git a/js/core/streams/pipocaAutoPlay.js b/js/core/streams/pipocaAutoPlay.js
 new file mode 100644
-index 0000000..8a940cd
+index 0000000..bc6bc6f
 --- /dev/null
 +++ b/js/core/streams/pipocaAutoPlay.js
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,188 @@
 +// Pipoca: um filme aberto pelo Pipoca (?abrir=nuvio://detail/movie/tt…&tocar=1) toca sozinho
 +// na melhor fonte e, se ela não começar, cai para a próxima. Só vale para esse título: o resto
 +// do Nuvio segue os ajustes de reprodução automática da pessoa.
@@ -366,11 +394,45 @@ index 0000000..8a940cd
 +const LIMITE_MBPS_NAVEGADOR = 25;
 +
 +let tituloPipoca = "";
++let pedidoPipoca = null;
 +
 +/** Marca o título que o Pipoca mandou tocar (o link nuvio://detail/<tipo>/<id>). */
 +export function marcarTituloPipoca(link) {
 +  const achado = /^nuvio:\/\/detail\/[^/]+\/([^/?#]+)/i.exec(String(link || "").trim());
 +  tituloPipoca = achado ? decodeURIComponent(achado[1]) : "";
++}
++
++/**
++ * O que o Pipoca pediu além do título: o episódio (temporada e número) e de onde começar (ms).
++ * Lido uma vez, por quem abre a reprodução.
++ */
++export function marcarPedidoPipoca({ temporada = null, episodio = null, posicaoMs = 0 } = {}) {
++  const t = Number(temporada);
++  const e = Number(episodio);
++  pedidoPipoca = {
++    temporada: Number.isFinite(t) && t >= 0 && temporada !== null && temporada !== "" ? t : null,
++    episodio: Number.isFinite(e) && e > 0 ? e : null,
++    posicaoMs: Math.max(0, Number(posicaoMs) || 0)
++  };
++}
++
++export function lerPedidoPipoca() {
++  const pedido = pedidoPipoca;
++  pedidoPipoca = null;
++  return pedido;
++}
++
++/** Sai do Nuvio e volta para o Pipoca (que mora um nível acima, em /pipoca/). */
++export function voltarAoPipoca() {
++  try {
++    const destino = new URL("../", window.location.href);
++    destino.hash = "";
++    destino.search = "?voltou=1";
++    window.location.replace(destino.href);
++    return true;
++  } catch (_) {
++    return false;
++  }
 +}
 +
 +export function ehTituloPipoca(itemId) {
@@ -603,6 +665,29 @@ index e402bd2..3b072e6 100644
        return;
      }
      const target = this.getPointerFocusable(event);
+diff --git a/js/ui/screens/player/playerScreenMethods-21-resolve-next-episode-info.js b/js/ui/screens/player/playerScreenMethods-21-resolve-next-episode-info.js
+index 3125d5a..fe124e9 100644
+--- a/js/ui/screens/player/playerScreenMethods-21-resolve-next-episode-info.js
++++ b/js/ui/screens/player/playerScreenMethods-21-resolve-next-episode-info.js
+@@ -3,6 +3,7 @@ import { LocalStore } from "../../../core/storage/localStore.js";
+ import { EpisodeShuffleStore } from "../../../data/local/episodeShuffleStore.js";
+ import { selectShuffleEpisode } from "../../../core/player/episodeShuffleSelection.js";
+ import * as internals from "./playerScreenContext.js";
++import { ehTituloPipoca, voltarAoPipoca } from "../../../core/streams/pipocaAutoPlay.js";
+ 
+ export function createPlayerScreenMethods21() {
+   const { PlayerController, Router, ENGINEFS_NAVIGATION_CLEANUP_GRACE_MS, normalizeItemType, isSeriesItemType } = internals;
+@@ -258,6 +259,10 @@ export function createPlayerScreenMethods21() {
+         } catch (_) {
+           // Route cleanup will make a second best-effort stop if native teardown throws.
+         }
++        // Pipoca: o título veio do Pipoca, então sair do player volta para o Pipoca.
++        if (!forceSourceList && !forceDetail && ehTituloPipoca(this.params?.itemId) && voltarAoPipoca()) {
++          return true;
++        }
+         // Android onPlaybackErrorBack reopens the source list when the failed
+         // playback came from auto selection, which left no Stream entry behind.
+         const shouldReturnToSourceList = Boolean(
 diff --git a/js/ui/screens/player/playerScreenMethods-27-bind-video-events.js b/js/ui/screens/player/playerScreenMethods-27-bind-video-events.js
 index 9b68705..adb1b56 100644
 --- a/js/ui/screens/player/playerScreenMethods-27-bind-video-events.js
@@ -750,6 +835,27 @@ index 0b84b6d..e565cb7 100644
        if (Number.isFinite(selectedEntry.avplayAudioTrackIndex)) {
          // A supported AVPlay track replaces a pending Tizen DTS/TrueHD conversion.
          PlayerController.stopTizenDtsAudioTranscode?.();
+diff --git a/js/ui/screens/stream/streamScreenMethods-02-measure-stream-virtual-rows.js b/js/ui/screens/stream/streamScreenMethods-02-measure-stream-virtual-rows.js
+index eef5278..e268a81 100644
+--- a/js/ui/screens/stream/streamScreenMethods-02-measure-stream-virtual-rows.js
++++ b/js/ui/screens/stream/streamScreenMethods-02-measure-stream-virtual-rows.js
+@@ -1,4 +1,5 @@
+ import * as internals from "./streamScreen.js";
++import { ehTituloPipoca, voltarAoPipoca } from "../../../core/streams/pipocaAutoPlay.js";
+ 
+ export function createStreamScreenMethods02() {
+   const {
+@@ -245,6 +246,10 @@ export function createStreamScreenMethods02() {
+         return false;
+       }
+       this.streamBackNavigationInProgress = true;
++      // Pipoca: quem abriu foi o Pipoca, então voltar é voltar para ele.
++      if (ehTituloPipoca(itemId) && voltarAoPipoca()) {
++        return true;
++      }
+       const itemType = normalizeType(this.params?.itemType);
+       const isSeries = itemType === "series" || itemType === "tv";
+       if (this.params?.continueWatchingBackHome && !isSeries) {
 diff --git a/js/ui/screens/stream/streamScreenMethods-03-mount.js b/js/ui/screens/stream/streamScreenMethods-03-mount.js
 index a0371c3..1a2049b 100644
 --- a/js/ui/screens/stream/streamScreenMethods-03-mount.js
