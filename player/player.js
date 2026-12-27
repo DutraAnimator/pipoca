@@ -322,7 +322,8 @@ function falhaSessao(s, e) {
 }
 
 // Erro no meio do filme: tenta a mesma fonte de novo do mesmo ponto; depois, a próxima.
-video.addEventListener('error', () => {
+video.addEventListener('error', () => fonteFalhou());
+function fonteFalhou() {
   if (!comecou || saindo || abrindo || !fontes[atual]) return;
   const t = video.currentTime || 0;
   const f = fontes[atual];
@@ -334,7 +335,7 @@ video.addEventListener('error', () => {
     aviso('A fonte caiu. Indo para a próxima…');
     tocarAPartirDe(atual + 1, t);
   }
-});
+}
 
 // ---------- O player na tela
 function mostrarPlayer() {
@@ -494,10 +495,17 @@ video.addEventListener('volumechange', () => {
   prefs.volume = video.muted ? prefs.volume : video.volume;
   salvarPrefs();
 });
+// Parado esperando dados por muito tempo (sem pausa): conta como fonte que caiu.
+let relogioTravada = 0;
 video.addEventListener('waiting', () => {
   if (comecou) $('espera').hidden = false;
+  clearTimeout(relogioTravada);
+  relogioTravada = setTimeout(() => {
+    if (comecou && !video.paused && !abrindo && video.readyState < 3) fonteFalhou();
+  }, 40000);
 });
 video.addEventListener('playing', () => {
+  clearTimeout(relogioTravada);
   $('espera').hidden = true;
 });
 video.addEventListener('seeked', () => {
