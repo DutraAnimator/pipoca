@@ -833,6 +833,31 @@ video.addEventListener('ended', async () => {
   }, 1000);
 });
 
+// ---------- Entrar na conta do Nuvio (o login do Nuvio do navegador, numa aba ao lado)
+function entrarNoNuvio() {
+  const aba = window.open('../nuvio/', '_blank');
+  if (!aba) location.assign('../nuvio/');
+}
+let esperandoLogin = false;
+function esperarLogin() {
+  if (esperandoLogin) return;
+  esperandoLogin = true;
+  const tentar = async () => {
+    if (!esperandoLogin) return;
+    if (await conta.token().catch(() => null)) {
+      esperandoLogin = false;
+      window.removeEventListener('storage', aoMudar);
+      clearInterval(relogio);
+      comecar();
+    }
+  };
+  const aoMudar = (e) => {
+    if (e.key === 'access_token' && e.newValue) tentar();
+  };
+  window.addEventListener('storage', aoMudar);
+  const relogio = setInterval(tentar, 3000);
+}
+
 // ---------- Começo
 async function comecar() {
   if (!/^tt\d+$|^tmdb:\d+$/.test(id)) {
@@ -842,8 +867,12 @@ async function comecar() {
   }
   try {
     if (!(await conta.token())) {
-      status('Entre na conta do Nuvio neste navegador.', { parado: true, detalhe: 'O Pipoca Player usa os add-ons e o Continuar da sua conta do Nuvio.' });
-      acoesAbertura([['Entrar no Nuvio', () => location.assign('../nuvio/'), true], ['Voltar ao Pipoca', voltar]]);
+      status('Este navegador ainda não entrou na conta do Nuvio.', {
+        parado: true,
+        detalhe: 'Entre uma vez com o mesmo e-mail e senha do app do Nuvio. O Pipoca Player usa os add-ons e o Continuar dessa conta. Quando você entrar, o filme começa aqui sozinho.'
+      });
+      acoesAbertura([['Entrar no Nuvio', entrarNoNuvio, true], ['Voltar ao Pipoca', voltar]]);
+      esperarLogin();
       return;
     }
     status('Lendo os seus add-ons…');
