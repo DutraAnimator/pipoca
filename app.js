@@ -78,6 +78,7 @@ function bancoSupabase() {
     async proximos() { const d = ok(await sb.from('config').select('chave,valor').like('chave', 'proximo:%')); return Object.fromEntries(d.map(r => [r.chave.slice(8), r.valor])); },
     async rever() { const d = ok(await sb.from('config').select('chave,valor').like('chave', 'rever:%')); return Object.fromEntries(d.map(r => [r.chave.slice(6), new Set(lista(r.valor))])); },
     async gravarRever(pid, set) { ok(await sb.from('config').upsert({ chave: 'rever:' + pid, valor: JSON.stringify([...set]) })); },
+    async noiteLer() { return ok(await sb.from('config').select('chave,valor').like('chave', 'noite%')); },
     ouvir(cb) { sb.channel('casa').on('postgres_changes', { event: '*', schema: 'public', table: 'marcacoes' }, cb).subscribe(); }
   };
 }
@@ -95,7 +96,9 @@ function bancoDemo() {
     async gravar(row) { db.marc = db.marc.filter(r => !igual(r, row.perfil, row.midia, row.tmdb_id)); db.marc.push({ ...row }); salva(); },
     async gravarVarios(rows) { for (const row of rows) { db.marc = db.marc.filter(r => !igual(r, row.perfil, row.midia, row.tmdb_id)); db.marc.push({ ...row }); } salva(); },
     async apagar(p, m, id) { db.marc = db.marc.filter(r => !igual(r, p, m, id)); salva(); },
-    async lerConfig() { return 'demo'; }, async gravarConfig() {}, ouvir() {},
+    async lerConfig() { return 'demo'; }, ouvir() {},
+    async gravarConfig(ch, v) { if (ch.startsWith('noite')) { db.cfg = db.cfg || {}; db.cfg[ch] = v; salva(); } },
+    async noiteLer() { return Object.entries(db.cfg || {}).filter(([k]) => k.startsWith('noite')).map(([chave, valor]) => ({ chave, valor })); },
     async proximos() { return db.proximos || {}; },
     async rever() { return Object.fromEntries(Object.entries(db.rever || {}).map(([k, v]) => [k, new Set(v)])); },
     async gravarRever(pid, set) { db.rever = db.rever || {}; db.rever[pid] = [...set]; salva(); }
@@ -1437,6 +1440,214 @@ function abreRoleta() {
 }
 $('bRoleta').onclick = abreRoleta;
 
+// ---------- Noite de filme: cada um vota nos mesmos cards no próprio celular.
+// Quando todo mundo curte o mesmo, é o filme da noite (a TV mostra sozinha). Sem match, a roleta
+// escolhe entre os mais curtidos. Tudo no banco da casa (config): "noite" (os cards),
+// "noite:voto:<perfil>" (os votos de cada um) e "noite:resultado" (o que a roleta escolheu).
+const DURACOES = [['', 'Qualquer duração', 0], ['100', 'Até 1h40', 100], ['120', 'Até 2h', 120]];
+const TIPOS_NOITE = [['filme', 'Filmes'], ['serie', 'Séries'], ['tudo', 'Os dois']];
+let noiteEstado = null, noiteMeus = {}, noiteGravar = null, noiteTimer = null, noiteRoleta = false;
+
+function lerNoite(rows) {
+  const ler = v => { try { return JSON.parse(v); } catch (e) { return null; } };
+  const por = Object.fromEntries(rows.map(r => [r.chave, r.valor]));
+  const noite = ler(por.noite);
+  if (!noite || !noite.id || !Array.isArray(noite.cards) || Date.now() - Date.parse(noite.criada) > 6 * 3600e3 || por['noite:fim'] === noite.id) return null;
+  const votos = {};
+  for (const [k, v] of Object.entries(por)) {
+    if (!k.startsWith('noite:voto:')) continue;
+    const o = ler(v); if (o && o.noite === noite.id && o.v) votos[k.slice(11)] = o.v;
+  }
+  const res = ler(por['noite:resultado']);
+  return { noite, votos, resultado: res && res.noite === noite.id ? res : null };
+}
+const noiteMatch = e => e.noite.cards.find(c => e.noite.quem.every(pid => e.votos[pid]?.[c.k] === 1)) || null;
+const noiteEscolhido = e => noiteMatch(e) || (e.resultado && e.noite.cards.find(c => c.k === e.resultado.k)) || null;
+const noiteFeito = (e, pid) => Object.keys(e.votos[pid] || {}).length >= e.noite.cards.length;
+const noiteTodosFeitos = e => e.noite.quem.every(pid => noiteFeito(e, pid));
+const cartaX = c => deRow({ midia: c.midia, tmdb_id: c.id, titulo: c.titulo, ano: c.ano, poster: c.poster });
+
+async function buscaNoite() {
+  try { noiteEstado = lerNoite(await B.noiteLer()); } catch (e) { return noiteEstado; }
+  if (noiteEstado) noiteMeus = { ...(noiteEstado.votos[eu] || {}), ...noiteMeus };
+  desenhaPilulaNoite();
+  return noiteEstado;
+}
+// Uma pílula no rodapé enquanto a noite está rolando e você ainda não votou em tudo
+function desenhaPilulaNoite() {
+  let p = $('pilulaNoite');
+  if (!p) { p = document.createElement('button'); p.id = 'pilulaNoite'; p.className = 'pilulaNoite'; p.onclick = abreNoite; document.body.appendChild(p); }
+  const e = noiteEstado;
+  const falta = e && e.noite.quem.includes(eu) && !noiteEscolhido(e) && Object.keys(noiteMeus).length < e.noite.cards.length;
+  const saiu = e && noiteEscolhido(e);
+  p.hidden = !(falta || saiu) || !$('fundo').hidden;
+  p.textContent = saiu ? '🍿 Saiu o filme da noite!' : '🍿 Noite de filme: vote!';
+}
+setInterval(() => { if (!document.hidden && perfis.length && !$('telaApp').hidden) buscaNoite(); }, 20000);
+
+async function montaCartas(f) {
+  const G = f.genero && GENERO[f.genero];
+  const midias = f.tipo === 'filme' ? ['movie'] : f.tipo === 'serie' ? ['tv'] : ['movie', 'tv'];
+  const bloqueado = (m, id) => f.quem.some(pid => ['visto', 'fora'].includes(marc.get(pid + '|' + m + '|' + id)?.status));
+  const passaG = (m, generos) => !G || (G[m] && (generos || []).includes(Number(G[m])));
+  const vistos = new Set(), cartas = [];
+  const poe = (m, id, titulo, poster, ano) => {
+    const k = m + '|' + id; if (vistos.has(k) || bloqueado(m, id)) return;
+    vistos.add(k); cartas.push({ k, midia: m, id, titulo, poster: poster || null, ano: ano || null });
+  };
+  const curto = async (m, id) => {
+    if (!f.dur || m !== 'movie') return true;
+    try { const d = await tmdb('/movie/' + id); return !d.runtime || d.runtime <= f.dur; } catch (e) { return true; }
+  };
+  // Primeiro, o que vocês já querem ver (das listas de quem está na noite)
+  const daLista = [...marc.values()].filter(r => f.quem.includes(r.perfil) && r.status === 'quero' && midias.includes(r.midia) && passaG(r.midia, r.generos))
+    .sort(() => Math.random() - .5);
+  for (const r of daLista) { if (cartas.length >= 10) break; if (await curto(r.midia, r.tmdb_id)) poe(r.midia, r.tmdb_id, r.titulo, r.poster, r.ano); }
+  // Depois, sugestões populares e bem avaliadas com os mesmos filtros
+  for (let tentativa = 0; cartas.length < 20 && tentativa < 6; tentativa++) {
+    const m = midias[tentativa % midias.length];
+    const params = { sort_by: tentativa < 2 ? 'popularity.desc' : 'vote_average.desc', 'vote_count.gte': m === 'movie' ? 400 : 150, include_adult: false, page: 1 + Math.floor(Math.random() * 3) };
+    if (G && G[m]) params.with_genres = G[m]; else if (G) continue;
+    if (m === 'tv') params.without_genres = SEMTV.join(',');
+    if (m === 'movie' && f.dur) params['with_runtime.lte'] = f.dur;
+    let r; try { r = await tmdb('/discover/' + m, params); } catch (e) { continue; }
+    for (const x of (r.results || []).sort(() => Math.random() - .5)) {
+      if (cartas.length >= 20) break;
+      const d = (m === 'movie' ? x.release_date : x.first_air_date) || '';
+      poe(m, x.id, (m === 'movie' ? x.title : x.name) || '', x.poster_path, d ? +d.slice(0, 4) : null);
+    }
+  }
+  return cartas.sort(() => Math.random() - .5);
+}
+
+async function abreNoite() {
+  clearInterval(noiteTimer);
+  abre('<div class="box"><h3>Noite de filme</h3><p>Carregando…</p></div>');
+  await buscaNoite();
+  desenhaNoite();
+  noiteTimer = setInterval(async () => {
+    if ($('fundo').hidden || !$('noiteTela')) { clearInterval(noiteTimer); desenhaPilulaNoite(); return; }
+    const antes = JSON.stringify(noiteEstado);
+    await buscaNoite();
+    if (JSON.stringify(noiteEstado) !== antes) desenhaNoite();
+  }, 3000);
+}
+
+function desenhaNoite() {
+  const e = noiteEstado;
+  if (!e) return desenhaComecarNoite();
+  if (!e.noite.quem.includes(eu)) {
+    abre(`<div class="box" id="noiteTela"><h3>Noite de filme rolando</h3><p>Você não está nessa noite. Quer entrar?</p>${placarNoite(e)}
+      <div class="lin"><button class="forte" id="nEntrar">Entrar na noite</button><button id="nFechar">Fechar</button></div></div>`);
+    $('nFechar').onclick = fecha;
+    $('nEntrar').onclick = async () => { e.noite.quem.push(eu); try { await B.gravarConfig('noite', JSON.stringify(e.noite)); } catch (err) { falhou(); } desenhaNoite(); };
+    return;
+  }
+  const escolhido = noiteEscolhido(e);
+  if (escolhido) return desenhaFilmeDaNoite(e, escolhido);
+  const falta = e.noite.cards.filter(c => noiteMeus[c.k] === undefined);
+  if (falta.length) return desenhaVotoNoite(e, falta[0], e.noite.cards.length - falta.length);
+  if (noiteTodosFeitos(e)) return semMatchNoite(e);
+  abre(`<div class="box" id="noiteTela"><h3>Pronto! 🍿</h3><p>Agora é esperar os outros terminarem. Se todo mundo curtir o mesmo, ele aparece aqui e na TV.</p>${placarNoite(e)}
+    <div class="lin"><button id="nFechar">Fechar</button></div></div>`);
+  $('nFechar').onclick = fecha;
+}
+
+function placarNoite(e) {
+  return `<div class="placar">${e.noite.quem.map(pid => `<div>${av(pid)}<b>${esc(nome(pid))}</b><span>${Object.keys(pid === eu ? noiteMeus : (e.votos[pid] || {})).length}/${e.noite.cards.length}</span></div>`).join('')}</div>`;
+}
+
+function desenhaComecarNoite() {
+  const f = { quem: perfis.map(p => p.id), tipo: 'filme', genero: '', dur: 0 };
+  const desenha = () => {
+    abre(`<div class="box" id="noiteTela"><h3>Noite de filme</h3>
+      <p>Cada um vota nos mesmos 20 cards no próprio celular. Quando todo mundo curtir o mesmo, ele aparece aqui e na TV.</p>
+      <p class="rot">Quem vai assistir</p><div class="lin">${perfis.map(p => `<button class="chip" data-q="${esc(p.id)}" aria-pressed="${f.quem.includes(p.id)}">${esc(p.nome)}</button>`).join('')}</div>
+      <p class="rot">O quê</p><div class="lin">${TIPOS_NOITE.map(([k, t]) => `<button class="chip" data-t="${k}" aria-pressed="${f.tipo === k}">${t}</button>`).join('')}</div>
+      <p class="rot">Gênero</p><div class="lin">${GENEROS.map(([k, t]) => `<button class="chip" data-g="${k}" aria-pressed="${f.genero === k}">${t}</button>`).join('')}</div>
+      ${f.tipo === 'serie' ? '' : `<p class="rot">Duração do filme</p><div class="lin">${DURACOES.map(([k, t, n]) => `<button class="chip" data-d="${n}" aria-pressed="${f.dur === n}">${t}</button>`).join('')}</div>`}
+      <div class="lin" style="margin-top:16px"><button class="forte" id="nComecar"${f.quem.length < 2 ? ' disabled' : ''}>Começar a noite</button><button id="nFechar">Fechar</button></div></div>`);
+    const sh = $('sheet');
+    sh.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { const id = b.dataset.q; f.quem = f.quem.includes(id) ? f.quem.filter(x => x !== id) : f.quem.concat(id); desenha(); });
+    sh.querySelectorAll('[data-t]').forEach(b => b.onclick = () => { f.tipo = b.dataset.t; desenha(); });
+    sh.querySelectorAll('[data-g]').forEach(b => b.onclick = () => { f.genero = b.dataset.g; desenha(); });
+    sh.querySelectorAll('[data-d]').forEach(b => b.onclick = () => { f.dur = +b.dataset.d; desenha(); });
+    $('nFechar').onclick = fecha;
+    $('nComecar').onclick = async () => {
+      const bt = $('nComecar'); bt.disabled = true; bt.textContent = 'Separando os cards…';
+      const cards = await montaCartas(f);
+      if (cards.length < 4) { toast('Achei poucos títulos com esses filtros. Tente outro gênero.'); desenha(); return; }
+      const noite = { id: Date.now().toString(36), criada: new Date().toISOString(), quem: f.quem, filtros: { tipo: f.tipo, genero: f.genero, dur: f.dur }, cards };
+      try { await B.gravarConfig('noite', JSON.stringify(noite)); } catch (err) { falhou(); desenha(); return; }
+      noiteMeus = {}; noiteRoleta = false;
+      noiteEstado = { noite, votos: {}, resultado: null };
+      desenhaNoite();
+    };
+  };
+  desenha();
+}
+
+function desenhaVotoNoite(e, c, feitos) {
+  const x = cartaX(c);
+  abre(`<div class="box" id="noiteTela"><p class="rot">Noite de filme · ${feitos + 1} de ${e.noite.cards.length}</p>
+    <div class="cartaNoite">${capaHTML(x, 'w342')}</div>
+    <h3>${esc(c.titulo)}</h3><p>${[c.ano, c.midia === 'movie' ? 'Filme' : 'Série'].filter(Boolean).map(esc).join(' · ')}</p>
+    <div class="lin votoNoite"><button id="nNao" aria-label="Passo">👎 Passo</button><button class="forte" id="nSim" aria-label="Curti">👍 Curti</button></div>
+    ${placarNoite(e)}
+    <div class="lin"><button id="nFicha">Ver a ficha</button><button id="nFechar">Depois</button></div></div>`);
+  const vota = v => {
+    noiteMeus[c.k] = v;
+    clearTimeout(noiteGravar);
+    const dados = JSON.stringify({ noite: e.noite.id, v: noiteMeus });
+    noiteGravar = setTimeout(() => B.gravarConfig('noite:voto:' + eu, dados).catch(falhou), 250);
+    e.votos[eu] = { ...noiteMeus };
+    desenhaNoite();
+  };
+  $('nSim').onclick = () => vota(1);
+  $('nNao').onclick = () => vota(0);
+  $('nFicha').onclick = () => abreFicha(x);
+  $('nFechar').onclick = fecha;
+}
+
+function desenhaFilmeDaNoite(e, c) {
+  const x = cartaX(c), match = !!noiteMatch(e);
+  abre(`<div class="box" id="noiteTela"><p class="rot">${match ? 'Deu match! Todo mundo curtiu.' : 'A roleta escolheu entre os mais curtidos.'}</p>
+    <h3>🍿 Filme da noite</h3><div class="cartaNoite">${capaHTML(x, 'w342')}</div><h3>${esc(c.titulo)}</h3>
+    <div class="avs" style="justify-content:center;margin:8px 0 14px">${e.noite.quem.map(av).join('')}</div>
+    <p>Já está aparecendo na TV, no Pipoca.</p>
+    <div class="lin"><button class="forte" id="nFicha">Ver a ficha</button><button id="nNova">Outra noite</button><button id="nFechar">Fechar</button></div></div>`);
+  $('nFicha').onclick = () => abreFicha(x);
+  $('nFechar').onclick = fecha;
+  $('nNova').onclick = async () => { try { await B.gravarConfig('noite:fim', e.noite.id); } catch (err) {} noiteEstado = null; noiteMeus = {}; desenhaNoite(); };
+}
+
+// Todo mundo votou em tudo e ninguém bateu: a roleta, entre os mais curtidos
+async function semMatchNoite(e) {
+  const curtidas = c => e.noite.quem.filter(pid => e.votos[pid]?.[c.k] === 1).length;
+  const max = Math.max(0, ...e.noite.cards.map(curtidas));
+  if (!max) {
+    abre(`<div class="box" id="noiteTela"><h3>Ninguém curtiu nada 😅</h3><p>Que tal outra noite, com outro gênero?</p>
+      <div class="lin"><button class="forte" id="nNova">Outra noite</button><button id="nFechar">Fechar</button></div></div>`);
+    $('nFechar').onclick = fecha;
+    $('nNova').onclick = async () => { try { await B.gravarConfig('noite:fim', e.noite.id); } catch (err) {} noiteEstado = null; noiteMeus = {}; desenhaNoite(); };
+    return;
+  }
+  if (noiteRoleta) return;
+  noiteRoleta = true;
+  const top = e.noite.cards.filter(c => curtidas(c) === max);
+  const c = top[Math.floor(Math.random() * top.length)];
+  const res = { noite: e.noite.id, k: c.k, como: 'roleta' };
+  // Quem chegar primeiro grava; os outros leem o mesmo resultado
+  try {
+    const agora = lerNoite(await B.noiteLer());
+    if (!agora?.resultado) await B.gravarConfig('noite:resultado', JSON.stringify(res));
+  } catch (err) { falhou(); }
+  await buscaNoite();
+  desenhaNoite();
+}
+
+$('bNoite').onclick = abreNoite;
+
 // ---------- Importar do IMDb (arquivo CSV exportado das notas ou da watchlist)
 function lerCSV(txt) {
   const linhas = []; let campo = '', linha = [], aspas = false;
@@ -1555,6 +1766,7 @@ function abreApp() {
   vaiPara(volta && ABAS.includes(volta.aba) ? volta.aba : 'descobrir'); reiniciaFila();
   if (volta?.ficha?.midia && volta.ficha.id) abreFicha(volta.ficha);
   titulosEmIngles().finally(() => ligaParaVoce());
+  buscaNoite();
 }
 
 // ---------- Demonstração (sem chaves): alguns títulos de exemplo, sem cartazes
