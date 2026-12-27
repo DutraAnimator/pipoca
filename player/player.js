@@ -463,10 +463,18 @@ function telaCheia() {
     (doc.exitFullscreen || doc.webkitExitFullscreen)?.call(doc);
     return;
   }
+  // Primeiro o player inteiro (legenda e botões junto); se o navegador recusar, só o vídeo;
+  // se nada der, avisa (o Tesla, por exemplo, decide pela barra dele).
+  const recusou = () => aviso('Este navegador não deixa a página ficar em tela cheia. No Tesla, use o botão de expandir ao lado do endereço.', 6000);
+  const soVideo = () => {
+    if (video.requestFullscreen) video.requestFullscreen().catch(recusou);
+    else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); // iPhone
+    else recusou();
+  };
   const el = palco;
-  if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
+  if (el.requestFullscreen) el.requestFullscreen().catch(soVideo);
   else if (el.webkitRequestFullscreen) el.webkitRequestFullscreen();
-  else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); // iPhone
+  else soVideo();
 }
 
 document.addEventListener('keydown', (e) => {
