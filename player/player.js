@@ -5,7 +5,7 @@
 
 import * as conta from './conta.js';
 import { buscarFontes, buscarLegendas, comPrazo } from './addons.js';
-import { ordenar, resumo } from './escolha.js';
+import { ordenar, resumo, textoDa } from './escolha.js';
 import { ordenarLegendas, nomeIdioma, idioma, baixarLegenda, falasEm, htmlDaFala } from './legendas.js';
 import * as Estilo from './estilo.js';
 
@@ -285,6 +285,8 @@ async function tocarAPartirDe(i, inicioSeg, { limite = 6 } = {}) {
       }
       comecou = true;
       mostrarPlayer();
+      // Prepara as miniaturas da barra com calma, depois que o filme já engrenou.
+      setTimeout(() => { garanteMini(); }, 8000);
       return true;
     } catch (e) {
       if (e instanceof Desistiu) return false;
@@ -397,13 +399,82 @@ barra.addEventListener('input', () => {
   const d = duracao();
   barra.style.setProperty('--p', barra.value / 10 + '%');
   $('agora').textContent = hora((barra.value / 1000) * d);
+  mostraPrevia(barra.value / 1000);
 });
 barra.addEventListener('change', () => {
   const d = duracao();
   if (d) video.currentTime = (barra.value / 1000) * d;
   arrastando = false;
+  escondePrevia();
   mexeu();
 });
+// Com o mouse (computador, Tesla com mouse): a miniatura segue o ponteiro sobre a barra.
+barra.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse' || arrastando) return;
+  const r = barra.getBoundingClientRect();
+  mostraPrevia(Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)));
+});
+barra.addEventListener('pointerleave', () => { if (!arrastando) escondePrevia(); });
+
+// ---------- Miniaturas na barra (como as da Netflix): a fonte mais leve do mesmo título
+// O servidor aguenta duas conexões (teste-duas.html), então uma fonte pequena fica aberta
+// à parte e só o quadro-chave mais perto do ponto da barra é decodificado.
+let mini = null, miniTentou = false, previaVez = 0;
+function bytesDa(f) {
+  const m = /([0-9]+(?:[.,][0-9]+)?)\s*(TB|GB|MB)\b/i.exec(textoDa(f));
+  return m ? Number(m[1].replace(',', '.')) * ({ tb: 1e12, gb: 1e9, mb: 1e6 }[m[2].toLowerCase()]) : null;
+}
+function fonteMiniatura() {
+  const atualUrl = fontes[atual]?.url;
+  const leves = fontes
+    .filter((f) => f.url && f.url !== atualUrl && !/\b(hevc|x265|h\.?265|av1|10.?bit|hdr|dolby ?vision|dv)\b/i.test(textoDa(f)))
+    .map((f) => ({ f, b: bytesDa(f) }))
+    .filter((x) => x.b && x.b > 2e8)
+    .sort((a, b) => a.b - b.b);
+  return leves[0]?.f || fontes[atual] || null;
+}
+async function garanteMini() {
+  if (mini || miniTentou) return mini;
+  miniTentou = true;
+  try {
+    const L = await lib();
+    if (!L.Miniaturas || !L.Miniaturas.suportado()) return null;
+    const f = fonteMiniatura();
+    if (!f?.url) return null;
+    const pequena = Math.min(screen.width || 9999, screen.height || 9999) < 600;
+    mini = new L.Miniaturas(f.url, { largura: pequena ? 192 : 256 });
+    mini.abrir().catch((e) => { console.warn('[Pipoca Player] sem miniaturas:', e?.message || e); mini = null; });
+  } catch (_) {
+    mini = null;
+  }
+  return mini;
+}
+async function mostraPrevia(fracao) {
+  const d = duracao();
+  const box = $('previaBarra');
+  if (!d || !box) return;
+  const t = fracao * d;
+  const r = barra.getBoundingClientRect(), pr = barra.parentElement.getBoundingClientRect();
+  const meia = (box.offsetWidth || 200) / 2;
+  const x = Math.min(pr.width - meia, Math.max(meia, r.left - pr.left + fracao * r.width));
+  box.hidden = false;
+  box.style.left = x + 'px';
+  $('previaHora').textContent = hora(t);
+  const vez = ++previaVez;
+  const m = await garanteMini();
+  if (!m) return;
+  const tela = await m.quadro(t);
+  if (vez !== previaVez || !tela || box.hidden) return;
+  const c = $('previaTela');
+  if (c.width !== tela.width || c.height !== tela.height) { c.width = tela.width; c.height = tela.height; }
+  c.getContext('2d').drawImage(tela, 0, 0);
+  box.classList.add('com-quadro');
+}
+function escondePrevia() {
+  previaVez++;
+  const box = $('previaBarra');
+  if (box) { box.hidden = true; box.classList.remove('com-quadro'); }
+}
 
 video.addEventListener('timeupdate', desenharBarra);
 video.addEventListener('durationchange', desenharBarra);
