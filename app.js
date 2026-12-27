@@ -1088,7 +1088,15 @@ const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform 
   b.onclick = () => {
     const el = document.documentElement;
     if (/Tesla|QtCarBrowser/i.test(navigator.userAgent) || !el.requestFullscreen) return peloYoutube();
-    el.requestFullscreen().catch(peloYoutube);
+    // Alguns navegadores (o do Tesla) dizem que sim e não mudam nada: confere se a página
+    // cresceu mesmo; se não, desfaz e vai pelo YouTube.
+    const antes = window.innerHeight;
+    el.requestFullscreen().catch(() => {});
+    setTimeout(() => {
+      if (window.innerHeight > antes + 40) return;
+      if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+      peloYoutube();
+    }, 900);
   };
 })();
 function linkApp(midia, id) {
