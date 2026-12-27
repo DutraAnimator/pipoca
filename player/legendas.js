@@ -33,9 +33,49 @@ function tempo(t) {
   return (Number(m[1] || 0) * 3600) + Number(m[2]) * 60 + Number(m[3]) + Number(m[4].padEnd(3, '0')) / 1000;
 }
 
-/** SRT ou WebVTT → [{ ini, fim, texto }] em segundos, em ordem. */
+/** ASS/SSA (legendas de anime e fansub): só o texto das falas, com itálico. */
+function lerAss(limpo) {
+  let campos = null;
+  let nosEventos = false;
+  const falas = [];
+  for (const l of limpo.split('\n')) {
+    const secao = /^\s*\[([^\]]+)\]/.exec(l);
+    if (secao) {
+      nosEventos = secao[1].toLowerCase() === 'events';
+      continue;
+    }
+    if (!nosEventos) continue;
+    const formato = /^\s*Format\s*:\s*(.*)$/i.exec(l);
+    if (formato) {
+      campos = formato[1].split(',').map((c) => c.trim().toLowerCase());
+      continue;
+    }
+    const d = /^\s*Dialogue\s*:\s*(.*)$/i.exec(l);
+    if (!d || !campos) continue;
+    const partes = d[1].split(',');
+    const n = campos.length;
+    const valores = partes.slice(0, n - 1).concat([partes.slice(n - 1).join(',')]);
+    const v = Object.fromEntries(campos.map((c, i) => [c, (valores[i] || '').trim()]));
+    const ini = tempo(v.start);
+    const fim = tempo(v.end);
+    if (!Number.isFinite(ini) || !Number.isFinite(fim)) continue;
+    if (/\{[^}]*\\p[1-9]/.test(v.text || '')) continue; // desenho vetorial, não é fala
+    const corpo = String(v.text || '')
+      .replace(/\{\\i1\}/g, '<i>')
+      .replace(/\{\\i0?\}/g, '</i>')
+      .replace(/\{[^}]*\}/g, '')
+      .replace(/\\[Nn]/g, '\n')
+      .replace(/\\h/g, ' ')
+      .trim();
+    if (corpo) falas.push({ ini, fim, texto: corpo });
+  }
+  return falas.sort((x, y) => x.ini - y.ini);
+}
+
+/** SRT, WebVTT ou ASS → [{ ini, fim, texto }] em segundos, em ordem. */
 export function lerLegenda(texto) {
   const limpo = String(texto).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n');
+  if (/^\s*\[Script Info\]/im.test(limpo) || /^\s*Dialogue\s*:/m.test(limpo)) return lerAss(limpo);
   const falas = [];
   for (const bloco of limpo.split(/\n{2,}/)) {
     const linhas = bloco.split('\n').filter((l) => l.trim() !== '');

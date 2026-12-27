@@ -7,6 +7,7 @@ import * as conta from './conta.js';
 import { buscarFontes, buscarLegendas, comPrazo } from './addons.js';
 import { ordenar, resumo } from './escolha.js';
 import { ordenarLegendas, nomeIdioma, idioma, baixarLegenda, falasEm, htmlDaFala } from './legendas.js';
+import * as Estilo from './estilo.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('video');
@@ -53,6 +54,7 @@ function salvarPrefs() {
   } catch (_) {}
 }
 let atraso = 0; // segundos; vale para a legenda escolhida agora
+const estilo = Estilo.ler(); // a aparência da legenda (as opções do Nuvio)
 
 // ---------- Textos na tela
 const titulo = nome || (serie ? 'Série' : 'Filme');
@@ -492,6 +494,7 @@ let painelAberto = '';
 function fecharPainel() {
   $('painel').hidden = true;
   painelAberto = '';
+  desenharLegenda(true);
   mexeu();
 }
 function opcao(box, { titulo: t, detalhe, atual: marcado, aoEscolher }) {
@@ -523,8 +526,8 @@ function secao(box, texto) {
   box.appendChild(h);
 }
 
-function abrirPainel(qual) {
-  if (painelAberto === qual && !$('painel').hidden) return fecharPainel();
+function abrirPainel(qual, { refazer = false } = {}) {
+  if (!refazer && painelAberto === qual && !$('painel').hidden) return fecharPainel();
   painelAberto = qual;
   const box = $('painel');
   box.textContent = '';
@@ -532,7 +535,9 @@ function abrirPainel(qual) {
   if (qual === 'fontes') painelFontes(box);
   else if (qual === 'audio') painelAudio(box);
   else if (qual === 'legendas') painelLegendas(box);
-  box.querySelector('.opcao, .par button')?.focus?.({ preventScroll: true });
+  else if (qual === 'aparencia') painelAparencia(box);
+  if (!refazer) box.querySelector('.opcao, .par button')?.focus?.({ preventScroll: true });
+  desenharLegenda(true);
   mexeu();
 }
 
@@ -647,18 +652,157 @@ function painelLegendas(box) {
     });
   }
   secao(box, 'Ajustes');
-  ajuste(box, 'Tamanho', () => `${Math.round(prefs.tam * 100)}%`, (d) => {
-    prefs.tam = Math.max(0.6, Math.min(2.2, Math.round((prefs.tam + d * 0.1) * 10) / 10));
-  });
-  ajuste(box, 'Posição', () => (prefs.pos <= 2 ? 'embaixo' : `${prefs.pos}% acima`), (d) => {
-    prefs.pos = Math.max(0, Math.min(45, prefs.pos + d * 2));
-  }, ['↓', '↑']);
-  ajuste(box, 'Fundo', () => (prefs.fundo ? 'escuro' : 'sem fundo'), () => {
-    prefs.fundo = !prefs.fundo;
-  }, ['', '⇄']);
-  ajuste(box, 'Atraso', () => `${atraso > 0 ? '+' : ''}${atraso.toFixed(1)} s`, (d) => {
+  ajusteTamanho(box);
+  ajustePosicao(box);
+  ajuste(box, 'Atraso', () => `${atraso > 0 ? '+' : ''}${atraso.toFixed(2).replace(/0$/, '')} s`, (d) => {
     atraso = Math.round((atraso + d * 0.25) * 100) / 100;
   }, ['−', '+'], 'Adiantar (−) ou atrasar (+) a legenda');
+  opcao(box, {
+    titulo: 'Aparência da legenda ›',
+    detalhe: 'Cor, opacidade, negrito, fonte, contorno, sombra, fundo e idiomas',
+    aoEscolher: () => abrirPainel('aparencia')
+  });
+}
+
+function ajusteTamanho(box) {
+  ajuste(box, 'Tamanho', () => `${estilo.fontSize}%`, (d) => mudarEstilo(() => (estilo.fontSize = Math.max(50, Math.min(250, estilo.fontSize + d * 10)))));
+}
+function ajustePosicao(box) {
+  ajuste(box, 'Posição', () => (estilo.posicao <= 1 ? 'embaixo' : `${estilo.posicao}% acima`), (d) => mudarEstilo(() => (estilo.posicao = Math.max(0, Math.min(45, estilo.posicao + d * 2)))), ['↓', '↑']);
+}
+
+/** Todas as opções de aparência do Nuvio, com a legenda de exemplo aparecendo na tela. */
+function painelAparencia(box) {
+  const h = document.createElement('h2');
+  const voltarB = document.createElement('button');
+  voltarB.className = 'rotulo';
+  voltarB.textContent = '‹ Legendas';
+  voltarB.addEventListener('click', () => abrirPainel('legendas'));
+  h.appendChild(voltarB);
+  const x = document.createElement('button');
+  x.className = 'ico';
+  x.title = 'Fechar';
+  x.innerHTML = '<svg viewBox="0 0 24 24"><path d="M19 6.4 17.6 5 12 10.6 6.4 5 5 6.4 10.6 12 5 17.6 6.4 19 12 13.4 17.6 19 19 17.6 13.4 12z"/></svg>';
+  x.addEventListener('click', fecharPainel);
+  h.appendChild(x);
+  box.appendChild(h);
+
+  secao(box, 'Texto');
+  ajusteTamanho(box);
+  cores(box, 'Cor', Estilo.CORES_TEXTO, () => estilo.textColor, (c) => (estilo.textColor = c));
+  ajuste(box, 'Opacidade', () => `${estilo.textOpacity}%`, (d) => mudarEstilo(() => (estilo.textOpacity = Math.max(20, Math.min(100, estilo.textOpacity + d * 10)))));
+  chave(box, 'Negrito', () => estilo.bold, (v) => (estilo.bold = v));
+  escolhas(box, 'Fonte', Estilo.FONTES, () => estilo.fontId, (v) => (estilo.fontId = v));
+
+  secao(box, 'Contorno');
+  chave(box, 'Contorno', () => estilo.outlineEnabled, (v) => (estilo.outlineEnabled = v));
+  cores(box, 'Cor do contorno', Estilo.CORES_CONTORNO, () => estilo.outlineColor, (c) => (estilo.outlineColor = c));
+  ajuste(box, 'Espessura', () => String(estilo.outlineSize), (d) => mudarEstilo(() => (estilo.outlineSize = Math.max(1, Math.min(5, estilo.outlineSize + d)))));
+
+  secao(box, 'Sombra');
+  chave(box, 'Sombra', () => estilo.shadowEnabled, (v) => (estilo.shadowEnabled = v));
+  ajuste(box, 'Intensidade', () => `${estilo.shadowOpacity}%`, (d) => mudarEstilo(() => (estilo.shadowOpacity = Math.max(0, Math.min(100, estilo.shadowOpacity + d * 25)))));
+  ajuste(box, 'Distância', () => String(estilo.shadowSize), (d) => mudarEstilo(() => (estilo.shadowSize = Math.max(1, Math.min(8, estilo.shadowSize + d)))));
+
+  secao(box, 'Fundo');
+  ajuste(box, 'Opacidade do fundo', () => (estilo.backgroundOpacity ? `${estilo.backgroundOpacity}%` : 'sem fundo'), (d) => mudarEstilo(() => (estilo.backgroundOpacity = Math.max(0, Math.min(100, estilo.backgroundOpacity + d * 10)))));
+  cores(box, 'Cor do fundo', Estilo.CORES_FUNDO, () => estilo.backgroundColor, (c) => {
+    estilo.backgroundColor = c;
+    if (!estilo.backgroundOpacity) estilo.backgroundOpacity = 60;
+  });
+  ajuste(box, 'Cantos', () => `${estilo.backgroundRadius}px`, (d) => mudarEstilo(() => (estilo.backgroundRadius = Math.max(0, Math.min(24, estilo.backgroundRadius + d * 2)))));
+
+  secao(box, 'Posição e texto');
+  ajustePosicao(box);
+  chave(box, 'Tirar sons e descrições [música], (risos)', () => estilo.stripSdh, (v) => (estilo.stripSdh = v));
+
+  secao(box, 'Idiomas');
+  escolhas(box, 'Preferido', Estilo.IDIOMAS.filter(([k]) => k !== 'off'), () => estilo.idioma, (v) => (estilo.idioma = v));
+  escolhas(box, 'Se não tiver', Estilo.IDIOMAS, () => estilo.idioma2, (v) => (estilo.idioma2 = v));
+
+  secao(box, '');
+  const doNuvio = Estilo.doNuvio();
+  if (doNuvio) {
+    opcao(box, {
+      titulo: 'Usar o estilo do Nuvio deste navegador',
+      aoEscolher: () => {
+        mudarEstilo(() => Object.assign(estilo, doNuvio));
+        abrirPainel('aparencia', { refazer: true });
+      }
+    });
+  }
+  opcao(box, {
+    titulo: 'Voltar ao padrão',
+    aoEscolher: () => {
+      mudarEstilo(() => Object.assign(estilo, Estilo.normalizar({})));
+      abrirPainel('aparencia', { refazer: true });
+    }
+  });
+}
+
+function mudarEstilo(fn) {
+  fn();
+  Object.assign(estilo, Estilo.normalizar(estilo));
+  Estilo.salvar(estilo);
+  aplicarEstiloLegenda();
+  desenharLegenda(true);
+}
+
+function linhaAjuste(box, rotulo) {
+  const linha = document.createElement('div');
+  linha.className = 'ajuste';
+  linha.innerHTML = '<span></span><span class="par"></span>';
+  linha.firstChild.textContent = rotulo;
+  box.appendChild(linha);
+  return linha.querySelector('.par');
+}
+
+function chave(box, rotulo, valor, mudar) {
+  const par = linhaAjuste(box, rotulo);
+  const b = document.createElement('button');
+  b.className = 'chave';
+  b.setAttribute('role', 'switch');
+  b.setAttribute('aria-pressed', String(valor()));
+  b.setAttribute('aria-label', rotulo);
+  b.addEventListener('click', () => {
+    mudarEstilo(() => mudar(!valor()));
+    b.setAttribute('aria-pressed', String(valor()));
+  });
+  par.appendChild(b);
+}
+
+function cores(box, rotulo, lista, valor, mudar) {
+  const par = linhaAjuste(box, rotulo);
+  par.classList.add('cores');
+  for (const [c, nomeCor] of lista) {
+    const b = document.createElement('button');
+    b.className = 'cor';
+    b.style.background = c;
+    b.title = nomeCor;
+    b.setAttribute('aria-label', nomeCor);
+    b.setAttribute('aria-pressed', String(valor() === c));
+    b.addEventListener('click', () => {
+      mudarEstilo(() => mudar(c));
+      par.querySelectorAll('.cor').forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
+    });
+    par.appendChild(b);
+  }
+}
+
+function escolhas(box, rotulo, lista, valor, mudar) {
+  const par = linhaAjuste(box, rotulo);
+  par.classList.add('chips');
+  for (const [v, nomeV] of lista) {
+    const b = document.createElement('button');
+    b.className = 'chip';
+    b.textContent = nomeV;
+    b.setAttribute('aria-pressed', String(valor() === v));
+    b.addEventListener('click', () => {
+      mudarEstilo(() => mudar(v));
+      par.querySelectorAll('.chip').forEach((o) => o.setAttribute('aria-pressed', String(o === b)));
+    });
+    par.appendChild(b);
+  }
 }
 
 function ajuste(box, rotulo, valor, mudar, sinais = ['−', '+'], dica = '') {
@@ -673,8 +817,6 @@ function ajuste(box, rotulo, valor, mudar, sinais = ['−', '+'], dica = '') {
   const aplicar = (d) => {
     mudar(d);
     mostra.textContent = valor();
-    aplicarEstiloLegenda();
-    salvarPrefs();
     desenharLegenda(true);
   };
   if (sinais[0]) {
@@ -709,7 +851,9 @@ async function carregarLegendas() {
       painelLegendas($('painel'));
     }
     if (!legendaAtual && prefs.legenda !== 'off') {
-      const quer = prefs.legenda === 'auto' ? ['pob', 'por', 'eng'] : [prefs.legenda, 'pob', 'por', 'eng'];
+      // A última escolhida à mão, depois os idiomas da aparência (pt-BR e pt valem um pelo outro).
+      const base = [prefs.legenda !== 'auto' ? prefs.legenda : null, estilo.idioma, estilo.idioma2];
+      const quer = [...new Set(base.flatMap((k) => (k === 'pob' ? ['pob', 'por'] : k === 'por' ? ['por', 'pob'] : [k])))].filter((k) => k && k !== 'off');
       for (const k of quer) {
         const achada = legendas.filter((s) => idioma(s.lang) === k);
         for (const s of achada.slice(0, 3)) {
@@ -757,9 +901,7 @@ async function escolherLegenda(item, { manual = false } = {}) {
 
 function aplicarEstiloLegenda() {
   const raiz = document.documentElement.style;
-  raiz.setProperty('--leg-tam', String(prefs.tam));
-  raiz.setProperty('--leg-pos', `${prefs.pos}%`);
-  raiz.setProperty('--leg-fundo', prefs.fundo ? 'rgba(0,0,0,.55)' : 'transparent');
+  for (const [k, v] of Object.entries(Estilo.css(estilo))) raiz.setProperty(k, v);
 }
 aplicarEstiloLegenda();
 
@@ -767,10 +909,15 @@ let ultimoTexto = '';
 function desenharLegenda(forcar = false) {
   const el = $('legenda');
   const ativas = legendaAtual ? falasEm(legendaAtual.falas, (video.currentTime || 0) - atraso) : [];
-  const texto = ativas.map((f) => f.texto).join('\n');
+  let textos = ativas.map((f) => (estilo.stripSdh ? Estilo.semSdh(f.texto) : f.texto)).filter(Boolean);
+  // Ajustando a aparência sem fala na tela: mostra um exemplo.
+  if (!textos.length && !$('painel').hidden && (painelAberto === 'aparencia' || painelAberto === 'legendas')) {
+    textos = ['Assim fica a legenda.\n<i>Segunda linha de exemplo</i>'];
+  }
+  const texto = textos.join('\n');
   if (!forcar && texto === ultimoTexto) return;
   ultimoTexto = texto;
-  el.innerHTML = ativas.map((f) => `<span>${htmlDaFala(f.texto)}</span>`).join('<br>');
+  el.innerHTML = textos.map((t) => `<span>${htmlDaFala(t)}</span>`).join('<br>');
 }
 let rodando = false;
 function rodarLegenda() {

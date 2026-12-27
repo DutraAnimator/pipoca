@@ -8,7 +8,8 @@
 <link rel="icon" href="../icons/icon-192.png">
 <style>
 :root{--fundo:#17080d;--painel:#26101a;--tinta:#fbeff2;--suave:#c9a9b4;--quero:#ff4d6d;--estrela:#ffd166;
-  --leg-tam:1;--leg-pos:8%;--leg-fundo:rgba(0,0,0,.55)}
+  --leg-tam:1;--leg-pos:8%;--leg-fundo:transparent;--leg-cor:#fff;--leg-peso:600;--leg-sombra:none;--leg-cantos:4px;
+  --leg-fonte:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 html,body{margin:0;height:100%;background:#000;color:var(--tinta);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;overflow:hidden}
@@ -19,9 +20,9 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
 
 /* Legenda desenhada pelo Pipoca */
 #legenda{position:absolute;left:5%;right:5%;bottom:var(--leg-pos);text-align:center;pointer-events:none;
-  font-size:calc(clamp(18px,3.4vw,46px) * var(--leg-tam));line-height:1.25;font-weight:600;transition:bottom .15s}
-#legenda span{display:inline;padding:.08em .35em;background:var(--leg-fundo);border-radius:.18em;box-decoration-break:clone;-webkit-box-decoration-break:clone;
-  text-shadow:0 0 3px #000,0 0 3px #000,0 1px 2px #000}
+  font-size:calc(clamp(18px,3.4vw,46px) * var(--leg-tam));line-height:1.25;font-weight:var(--leg-peso);font-family:var(--leg-fonte);color:var(--leg-cor);transition:bottom .15s}
+#legenda span{display:inline;padding:.08em .35em;background:var(--leg-fundo);border-radius:var(--leg-cantos);box-decoration-break:clone;-webkit-box-decoration-break:clone;
+  text-shadow:var(--leg-sombra)}
 #palco.com-controles #legenda{bottom:max(var(--leg-pos), 128px)}
 
 /* Tela de abertura */
@@ -88,6 +89,17 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
 .ajuste .par{display:flex;gap:6px;align-items:center}
 .ajuste .par button{min-width:40px;height:36px;border-radius:10px;background:rgba(255,255,255,.1);font-weight:800}
 .ajuste .par button:hover{background:rgba(255,255,255,.2)}
+.ajuste .par.cores,.ajuste .par.chips{flex-wrap:wrap;justify-content:flex-end;gap:8px}
+.ajuste .par .cor{width:30px;height:30px;min-width:0;border-radius:50%;border:2px solid rgba(255,255,255,.3);padding:0}
+.ajuste .par .cor[aria-pressed="true"]{outline:3px solid var(--estrela);outline-offset:2px}
+.ajuste .par .chip{height:auto;min-width:0;padding:7px 12px;border-radius:999px;background:rgba(255,255,255,.1);font-weight:700;font-size:13px}
+.ajuste .par .chip[aria-pressed="true"]{background:var(--quero);color:#fff}
+.ajuste .par .chave{width:48px;height:28px;min-width:0;border-radius:14px;background:rgba(255,255,255,.22);position:relative;flex:none}
+.ajuste .par .chave::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:left .15s}
+.ajuste .par .chave[aria-pressed="true"]{background:var(--quero)}
+.ajuste .par .chave[aria-pressed="true"]::after{left:23px}
+.ajuste>span:first-child{flex:1;min-width:0}
+#painel h3:empty{display:none}
 .ajuste .valor{min-width:64px;text-align:center;font-variant-numeric:tabular-nums;color:var(--suave)}
 
 #aviso{position:absolute;left:50%;top:18%;transform:translateX(-50%);background:rgba(23,8,13,.92);padding:12px 18px;border-radius:14px;font-weight:600;max-width:80vw;text-align:center;opacity:0;transition:opacity .25s;pointer-events:none}
