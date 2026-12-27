@@ -1036,8 +1036,9 @@ function linkNuvio(midia, id, temporada = null, episodio = null, posicaoMs = 0) 
 // ---------- Pipoca Player (teste): o Pipoca toca sozinho, com os add-ons da conta do Nuvio.
 // Liga e desliga na ficha ("Tocar no"); fica guardado neste aparelho.
 const PLAYER = 'player/';
+// O Pipoca Player é o padrão; o Nuvio fica para quem escolher "Tocar no: Nuvio" na ficha.
 function usaPlayer() {
-  try { return localStorage.getItem('pipoca.player.usar') === '1'; } catch (_) { return false; }
+  try { return localStorage.getItem('pipoca.player.usar') !== '0'; } catch (_) { return true; }
 }
 function linkPlayer(midia, id, temporada = null, episodio = null, posicaoMs = 0, info = {}) {
   const q = new URLSearchParams({ tipo: midia === 'tv' ? 'series' : 'movie', id });
@@ -1104,7 +1105,7 @@ function linkApp(midia, id) {
 }
 const PLAY = '<svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg>';
 function botoesNuvio(midia, id) {
-  const qual = `<div class="qualplayer"><span>Tocar no</span><button data-player="0" aria-pressed="${!usaPlayer()}">Nuvio</button><button data-player="1" aria-pressed="${usaPlayer()}">Pipoca Player <small>teste</small></button></div>`;
+  const qual = `<div class="qualplayer"><span>Tocar no</span><button data-player="0" aria-pressed="${!usaPlayer()}">Nuvio</button><button data-player="1" aria-pressed="${usaPlayer()}">Pipoca Player</button></div>`;
   if (usaPlayer()) return `<a class="nuvio" id="fNuvio" href="${esc(linkPlayer(midia, id))}">${PLAY}Assistir</a>` + qual;
   if (!IOS) return `<a class="nuvio" id="fNuvio" href="${esc(linkNuvio(midia, id))}">${PLAY}Assistir no Nuvio</a>` + qual;
   return `<a class="nuvio" id="fNuvio" href="${esc(linkApp(midia, id))}">${PLAY}Assistir no app do Nuvio</a>`
