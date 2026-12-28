@@ -2099,5 +2099,21 @@ async function tmdbDemo(path, params) {
   return { results: it, total_pages: 1 };
 }
 
+// Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
+// fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
+const VERSAO = '202612281148';
+let versaoVista = 0;
+async function confereVersao() {
+  if (document.hidden || Date.now() - versaoVista < 60000) return;
+  versaoVista = Date.now();
+  try {
+    const r = await fetch('versao.txt?t=' + Date.now(), { cache: 'no-store' });
+    const v = r.ok ? (await r.text()).trim() : '';
+    if (v && v !== VERSAO && !document.querySelector('video')) location.reload();
+  } catch (e) {}
+}
+document.addEventListener('visibilitychange', confereVersao);
+setInterval(confereVersao, 30 * 60000);
+
 iniciar();
 })();
