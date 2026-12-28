@@ -79,6 +79,7 @@ function bancoSupabase() {
     async rever() { const d = ok(await sb.from('config').select('chave,valor').like('chave', 'rever:%')); return Object.fromEntries(d.map(r => [r.chave.slice(6), new Set(lista(r.valor))])); },
     async gravarRever(pid, set) { ok(await sb.from('config').upsert({ chave: 'rever:' + pid, valor: JSON.stringify([...set]) })); },
     async noiteLer() { return ok(await sb.from('config').select('chave,valor').like('chave', 'noite%')); },
+    async assistidos() { const d = ok(await sb.from('config').select('chave,valor').like('chave', 'assistido:%')); return Object.fromEntries(d.map(r => { try { return [r.chave.slice(10), JSON.parse(r.valor).quem || []]; } catch (e) { return [r.chave.slice(10), []]; } })); },
     ouvir(cb) { sb.channel('casa').on('postgres_changes', { event: '*', schema: 'public', table: 'marcacoes' }, cb).subscribe(); }
   };
 }
@@ -99,6 +100,7 @@ function bancoDemo() {
     async lerConfig() { return 'demo'; }, ouvir() {},
     async gravarConfig(ch, v) { if (ch.startsWith('noite')) { db.cfg = db.cfg || {}; db.cfg[ch] = v; salva(); } },
     async noiteLer() { return Object.entries(db.cfg || {}).filter(([k]) => k.startsWith('noite')).map(([chave, valor]) => ({ chave, valor })); },
+    async assistidos() { return {}; },
     async proximos() { return db.proximos || {}; },
     async rever() { return Object.fromEntries(Object.entries(db.rever || {}).map(([k, v]) => [k, new Set(v)])); },
     async gravarRever(pid, set) { db.rever = db.rever || {}; db.rever[pid] = [...set]; salva(); }
@@ -163,6 +165,10 @@ if (!PRED[filtro]) filtro = 'tudo';
 let genero = LS.get('pipoca.genero', ''); if (!GENERO[genero]) genero = '';
 let proximos = {};
 let rever = {};
+// O que a casa assistiu pelo Pipoca (filme até o fim, com nota no final): título → quem assistiu.
+// É o que mais conta do gosto, principalmente o que viram juntos.
+let assistidos = {};
+const bonusAssistido = r => r.status === 'visto' && (r.nota || 0) >= 4 && assistidos[kr(r)] ? (assistidos[kr(r)].length >= 2 ? 2 : 1) : 0;
 const marc = new Map();
 // Veria de novo: só vale para o que a pessoa marcou como visto
 const reveria = (pid, k) => !!rever[pid]?.has(k) && marc.get(pid + '|' + k)?.status === 'visto';
@@ -209,7 +215,7 @@ function fontesPara(tipoF, gen) {
 }
 const grupo = () => [eu, ...junto.filter(id => id !== eu && perfis.some(p => p.id === id))];
 const mk = (pid, x) => marc.get(pid + '|' + x.midia + '|' + x.id);
-const peso = r => (r.status === 'quero' ? 1 : r.status === 'fora' ? -1 : r.nota ? r.nota - 3 : .3) + (reveria(r.perfil, kr(r)) ? 1.5 : 0);
+const peso = r => (r.status === 'quero' ? 1 : r.status === 'fora' ? -1 : r.nota ? r.nota - 3 : .3) + (reveria(r.perfil, kr(r)) ? 1.5 : 0) + bonusAssistido(r) * .75;
 const positivo = r => !!r && (r.status === 'quero' || (r.status === 'visto' && ((r.nota || 0) >= 4 || reveria(r.perfil, kr(r)))));
 const negativo = r => !!r && (r.status === 'fora' || (r.status === 'visto' && !!r.nota && r.nota <= 2));
 function perfilGosto(pid) {
@@ -942,7 +948,7 @@ $('resBusca').addEventListener('keydown', e => { if (e.key === 'Enter' && e.targ
 // ---------- Para você: porque gostou de X, do mesmo diretor, com o mesmo ator, história parecida
 let pvCache = null, pvPromessa = null;
 const PV_TTL = 12 * 3600e3;
-const forcaSemente = r => r.status === 'visto' ? (r.nota || 0) + (reveria(r.perfil, kr(r)) ? 2 : 0) : r.status === 'quero' ? 3 : 0;
+const forcaSemente = r => r.status === 'visto' ? (r.nota || 0) + (reveria(r.perfil, kr(r)) ? 2 : 0) + bonusAssistido(r) * 2 : r.status === 'quero' ? 3 : 0;
 function sementes() {
   return [...marc.values()].filter(r => r.perfil === eu && forcaSemente(r) >= 3)
     .sort((a, b) => forcaSemente(b) - forcaSemente(a) || String(b.atualizado).localeCompare(String(a.atualizado)))
@@ -977,9 +983,9 @@ async function montaParaVoce(forcar) {
     const dirs = new Map();
     for (const { r, d } of det) {
       const ds = r.midia === 'movie' ? (d.credits?.crew || []).filter(c => c.job === 'Director') : (d.created_by || []);
-      for (const c of ds.slice(0, 2)) { const o = dirs.get(c.id) || { id: c.id, nome: c.name, n: 0, de: r.titulo, ordem: dirs.size }; o.n++; dirs.set(c.id, o); }
+      for (const c of ds.slice(0, 2)) { const o = dirs.get(c.id) || { id: c.id, nome: c.name, n: 0, peso: 0, de: r.titulo, ordem: dirs.size }; o.n++; o.peso += forcaSemente(r); dirs.set(c.id, o); }
     }
-    const dir = [...dirs.values()].sort((a, b) => b.n - a.n || a.ordem - b.ordem)[0];
+    const dir = [...dirs.values()].sort((a, b) => b.peso - a.peso || a.ordem - b.ordem)[0];
     if (dir) await tenta(async () => {
       const j = await tmdb(`/person/${dir.id}/combined_credits`);
       fileiras.push({ titulo: 'Mais de ' + dir.nome, sub: (dir.n > 1 ? 'Dirigiu ' + dir.n + ' dos seus favoritos' : 'Quem dirigiu ' + dir.de), itens: daPessoa(j.crew || [], c => c.job === 'Director' || c.job === 'Creator') });
@@ -1002,6 +1008,18 @@ async function montaParaVoce(forcar) {
         fileiras.push({ titulo: 'História parecida com ' + r.titulo, sub: '', itens: (j.results || []).map(z => norm(z, z.media_type || r.midia)).filter(temCapa) });
       });
     }
+    // 5. Com a nota que você curte: Rotten Tomatoes perto da dos seus favoritos (vistos com 4 ou 5)
+    await tenta(async () => {
+      const rts = (await Promise.all(seeds.filter(r => r.status === 'visto' && (r.nota || 0) >= 4).map(r => notasExt(deRow(r))))).map(n => n && n.rt).filter(Boolean);
+      if (rts.length < 2) return;
+      const alvo = rts.reduce((a, b) => a + b, 0) / rts.length;
+      const vistosRT = new Set(), cand = [];
+      for (let i = 0; cand.length < 30 && fileiras.some(f => i < f.itens.length); i++)
+        for (const f of fileiras) { const x = f.itens[i]; if (x && !minha(x) && !vistosRT.has(chave(x))) { vistosRT.add(chave(x)); cand.push(x); } }
+      const com = (await Promise.all(cand.slice(0, 30).map(async x => ({ x, rt: (await notasExt(x))?.rt })))).filter(o => o.rt && o.rt >= alvo - 8);
+      if (com.length < 3) return;
+      fileiras.splice(Math.min(1, fileiras.length), 0, { titulo: 'Com a nota que você curte', sub: 'No Rotten Tomatoes, perto de ' + Math.round(alvo) + '%, como os seus favoritos', itens: com.sort((a, b) => Math.abs(a.rt - alvo) - Math.abs(b.rt - alvo)).map(o => o.x) });
+    });
     // sem repetir títulos entre as fileiras, nem as próprias sementes
     const usados = new Set(seeds.map(r => r.midia + '|' + r.tmdb_id));
     for (const f of fileiras) f.itens = f.itens.filter(x => !usados.has(chave(x)) && (usados.add(chave(x)), true)).slice(0, 18);
@@ -1736,6 +1754,7 @@ async function iniciar() {
     perfis = await B.perfis();
     proximos = await B.proximos().catch(() => ({}));
     rever = await B.rever().catch(() => ({}));
+    assistidos = await B.assistidos().catch(() => ({}));
     marc.clear();
     (await B.marcacoes()).forEach(r => marc.set(kRow(r), r));
     if (!ouvindo) {
