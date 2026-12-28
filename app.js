@@ -575,8 +575,8 @@ function abreFicha(x, voltando = false) {
       <a class="trailer" id="fTrailer" href="${yt}" target="_blank" rel="noopener"><svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg>Ver trailer no YouTube</a>
       ${trilhaHTML(x)}
       <div class="acoes"><button class="v" data-a="visto" aria-pressed="${meu?.status === 'visto'}">Já vi</button><button class="q" data-a="quero" aria-pressed="${meu?.status === 'quero'}">Quero ver</button><button class="f" data-a="fora" aria-pressed="${meu?.status === 'fora'}">Sem interesse</button></div>
-      ${meu?.status === 'quero' ? `<p style="margin:10px 0 0;text-align:center"><button class="chip" id="meuProx" aria-pressed="${proximos[eu] === x.midia + '|' + x.id}" style="${proximos[eu] === x.midia + '|' + x.id ? '' : 'color:var(--star)'}">${proximos[eu] === x.midia + '|' + x.id ? '⭐ É o seu próximo na TV' : '⭐ Meu próximo'}</button></p>` : ''}
-      ${meu?.status === 'visto' ? `<p style="margin:10px 0 0;text-align:center"><button class="chip" id="mudaNota" style="color:var(--star)">${meu.nota ? 'Sua nota: ' + meu.nota + ' de 5' + (reveria(eu, kx(x)) ? ' · veria de novo' : '') + '. Mudar' : reveria(eu, kx(x)) ? 'Veria de novo. Dar uma nota' : 'Dar uma nota'}</button></p>` : ''}
+      <p class="chipsFicha">${meu?.status === 'quero' ? `<button class="chip" id="meuProx" aria-pressed="${proximos[eu] === x.midia + '|' + x.id}" style="${proximos[eu] === x.midia + '|' + x.id ? '' : 'color:var(--star)'}">${proximos[eu] === x.midia + '|' + x.id ? '⭐ É o seu próximo na TV' : '⭐ Meu próximo'}</button>` : ''}${meu?.status === 'visto' ? `<button class="chip" id="mudaNota" style="color:var(--star)">${meu.nota ? 'Sua nota: ' + meu.nota + ' de 5' + (reveria(eu, kx(x)) ? ' · veria de novo' : '') + '. Mudar' : reveria(eu, kx(x)) ? 'Veria de novo. Dar uma nota' : 'Dar uma nota'}</button>` : ''}<button class="perguntar" id="fPerguntar">${ICO_IA}Perguntar</button></p>
+      <div id="fIA" class="fichaIA" hidden></div>
       <p class="nacasa">${linhaCasa(x)}</p>
       <div id="fEps"></div>
       <div id="fSemelhantes"></div>
@@ -589,6 +589,7 @@ function abreFicha(x, voltando = false) {
   });
   if ($('fVolta')) $('fVolta').onclick = voltaTela;
   const mn = $('mudaNota'); if (mn) mn.onclick = () => abreNota(x);
+  $('fPerguntar').onclick = () => abrePerguntaFicha(x);
   const mp = $('meuProx'); if (mp) mp.onclick = async () => {
     const v = x.midia + '|' + x.id;
     try {
@@ -605,6 +606,32 @@ function abreFicha(x, voltando = false) {
   });
   carregaDetalhes(x);
   preencheExt(x, true);
+}
+// "Perguntar" na ficha: perguntas sobre o filme ou a série, com a resposta ali mesmo.
+function abrePerguntaFicha(x) {
+  const box = $('fIA'); if (!box) return;
+  if (!IA_CHAVE) { toast(DEMO ? 'O assistente não funciona no modo demonstração.' : 'Para perguntar, coloque a chave do Gemini em Perfis.'); return; }
+  if (!box.hidden) { box.hidden = true; return; }
+  box.hidden = false;
+  box.innerHTML = `<form id="fIAf"><input id="fIAq" type="text" enterkeyhint="send" autocomplete="off" placeholder="Vale a pena? Precisa ver o primeiro?" aria-label="Pergunta sobre ${esc(x.titulo)}"><button class="perguntar" type="submit">${ICO_IA}Perguntar</button></form><div id="fIAr"></div>`;
+  $('fIAf').onsubmit = e => { e.preventDefault(); perguntaFicha(x, $('fIAq').value); };
+  $('fIAq').focus();
+}
+let fichaIAVez = 0;
+async function perguntaFicha(x, pergunta) {
+  pergunta = String(pergunta || '').trim();
+  const out = $('fIAr'); if (!pergunta || !out) return;
+  $('fIAq').blur();
+  const vez = ++fichaIAVez;
+  out.innerHTML = `<p class="iapensa">${ICO_IA}Pensando…</p>`;
+  const sobre = [x.orig && x.orig !== x.titulo ? `${x.titulo} (${x.orig})` : x.titulo, tipo(x), x.ano ? 'de ' + x.ano : ''].filter(Boolean).join(', ');
+  const r = await perguntarIA(pergunta, false, sobre).catch(() => null);
+  if (vez !== fichaIAVez || !$('fIAr') || chave(fichaAtual || {}) !== chave(x)) return;
+  if (!r) { $('fIAr').innerHTML = `<p class="nada">${esc(textoErroIA())}</p>`; return; }
+  $('fIAr').innerHTML = `<p class="iafrase">${ICO_IA}<span>${esc(r.frase)}</span></p>` + (r.itens.length
+    ? `<div class="fil">${r.itens.map((s, n) => `<button class="pc" data-fia="${n}"><span class="th">${capaHTML(s.x, 'w185')}</span><b>${esc(s.x.titulo)}</b><small>${esc(s.motivo || [s.x.ano, tipo(s.x)].filter(Boolean).join(' · '))}</small></button>`).join('')}</div>` : '');
+  $('fIAr').querySelectorAll('[data-fia]').forEach(b => b.onclick = () => { const s = r.itens[+b.dataset.fia]; if (s) abreFicha({ ...s.x }); });
+  if (r.acoes.length) iaExecutar(r.acoes);
 }
 async function carregaDetalhes(x) {
   const k = chave(x);
@@ -1083,7 +1110,8 @@ async function iaMudarMemoria(lembrar, esquecer) {
 }
 
 // interno: a fileira "O Pipoca acha que vocês vão curtir" (sem conversa, sem ações, sem pesquisa).
-async function perguntarIA(pedido, interno = false) {
+// ficha: o título da ficha aberta, para perguntas sobre ele ("vale a pena?", "precisa ver o primeiro?").
+async function perguntarIA(pedido, interno = false, ficha = null) {
   if (!IA_CHAVE) return null;
   const rows = [...marc.values()];
   const ano = r => r.ano ? ` (${r.ano})` : '';
@@ -1114,6 +1142,9 @@ async function perguntarIA(pedido, interno = false) {
     `do Rotten Tomatoes, bilheteria, prêmios), pesquise antes de responder; hoje é ${hojeISO()}. O pedido pode vir de um ` +
     `ditado, que às vezes sai em inglês: se ele parecer um monte de palavras em inglês sem sentido, é português falado e ` +
     `escrito como se fosse inglês. Entenda pelo som (por exemplo, "Kerry oom fill me day tear ore" é "quero um filme de terror"). ` +
+    `Quando vier "Ficha aberta", a pergunta é sobre esse título: responda direto, em até 4 frases, sem contar o que ` +
+    `acontece na história além da sinopse, a não ser que peçam. Se pedirem para pôr esse título na lista ou dar play, ` +
+    `traga ele como título número 0. ` +
     `Você tem uma memória da casa: as anotações abaixo. Quando a pessoa contar algo que vale para as próximas vezes ` +
     `(que amaram um filme e querem mais daquele tipo ou daquele diretor, que alguém não curte violência, que gostam de ` +
     `filmes curtos em dia de semana), anote em "lembrar" frases curtas e completas, com nomes de pessoas, títulos e ` +
@@ -1132,7 +1163,8 @@ async function perguntarIA(pedido, interno = false) {
     `Anotações sobre a casa: ${iaMemoria.length ? iaMemoria.join(' | ') : 'nenhuma ainda'}.\n` +
     `Último que viram pelo Pipoca: ${ultimo || 'nenhum ainda'}.\n` +
     `Vendo agora (para continuar): ${vendo.length ? vendo.join('; ') : 'nada'}.\n` +
-    `Viram juntos pelo Pipoca: ${juntos.join('; ')}.\nGosto da casa:\n${gosto.join('\n')}\n\nPedido: ${pedido}`;
+    `Viram juntos pelo Pipoca: ${juntos.join('; ')}.\nGosto da casa:\n${gosto.join('\n')}\n\n` +
+    (ficha ? `Ficha aberta: ${ficha}\n` : '') + `Pedido: ${pedido}`;
   const texto = await geminiTexto(sistema, mensagem, interno);
   if (!texto) return null;
   const a = texto.indexOf('{'), b = texto.lastIndexOf('}');
@@ -2134,7 +2166,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612281235';
+const VERSAO = '202612281237';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;
