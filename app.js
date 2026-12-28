@@ -802,7 +802,7 @@ function abrePerfis() {
       // Só pergunta quais modelos a chave enxerga: não gasta nada
       const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', { headers: { 'x-goog-api-key': v } });
       if (!r.ok) { $('erroIA').textContent = r.status === 400 || r.status === 401 || r.status === 403 ? 'O Gemini não aceitou essa chave. Se ela é antiga, crie uma nova no AI Studio.' : 'Não consegui testar agora (' + r.status + ').'; return; }
-      await B.gravarConfig('gemini_key', v); IA_OK = true; IA_CHAVE = v;
+      await B.gravarConfig('gemini_key', v); IA_OK = true; IA_CHAVE = v; iaModelos = null;
       toast('Pedidos ao Gemini ligados na TV.'); abrePerfis();
     } catch (e) { $('erroIA').textContent = 'Não consegui testar agora. Confira a internet.'; }
   };
@@ -992,14 +992,34 @@ $('resBusca').addEventListener('keydown', e => { if (e.key === 'Enter' && e.targ
 // memória ("adoramos esse, queremos mais desse diretor") e ações ("põe na lista da Carol",
 // "toca o primeiro", "continua o filme francês").
 const ICO_IA = '<svg class="icoia" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 2.5l1.9 5.6 5.6 1.9-5.6 1.9L10 17.5l-1.9-5.6L2.5 10l5.6-1.9z"/><path d="M18.5 13.5l1 2.9 2.9 1-2.9 1-1 2.9-1-2.9-2.9-1 2.9-1z"/></svg>';
-const MODELOS_IA = [['gemini-3.5-flash', 'low', true], ['gemini-3.5-flash', 'low', false], ['gemini-3.5-flash', null, false],
-  ['gemini-3.5-flash-lite', null, false], ['gemini-flash-lite-latest', null, false], ['gemini-3.1-flash-lite', null, false]];
 let iaConversa = null;
 const hojeISO = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const palavras = t => String(t || '').trim().split(/\s+/).filter(Boolean).length;
 
+// Os modelos do Gemini mudam de nome todo mês (os velhos são desligados): a lista vem da própria
+// API, a Flash estável mais nova primeiro, e os apelidos "latest" de reserva.
+let iaModelos = null, iaErro = '';
+async function modelosIA() {
+  if (iaModelos) return iaModelos;
+  let nomes = [];
+  try {
+    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000', { headers: { 'x-goog-api-key': IA_CHAVE } });
+    if (r.ok) nomes = ((await r.json()).models || []).filter(m => (m.supportedGenerationMethods || []).includes('generateContent')).map(m => String(m.name).replace(/^models\//, ''));
+  } catch (e) {}
+  const versao = n => Number((/^gemini-(\d+(?:\.\d+)?)/.exec(n) || [])[1]) || 0;
+  const estaveis = nomes.filter(n => /^gemini-\d+(\.\d+)?-flash(-lite)?$/.test(n)).sort((a, b) => versao(b) - versao(a));
+  const cheios = estaveis.filter(n => !n.endsWith('-lite')), leves = estaveis.filter(n => n.endsWith('-lite'));
+  const principal = cheios[0] || 'gemini-flash-latest';
+  const lista = [[principal, 'low', true], [principal, 'low', false], [principal, null, false]];
+  for (const m of ['gemini-flash-latest', cheios[1], leves[0], 'gemini-flash-lite-latest'])
+    if (m && !lista.some(l => l[0] === m)) lista.push([m, null, false]);
+  if (nomes.length) iaModelos = lista;
+  return lista;
+}
+
 async function geminiTexto(sistema, mensagem, interno) {
-  for (const [modelo, pensar, pesquisar] of MODELOS_IA) {
+  iaErro = 'modelo';
+  for (const [modelo, pensar, pesquisar] of await modelosIA()) {
     if (interno && pesquisar) continue;
     const config = { maxOutputTokens: 4000 };
     // A busca do Google não anda junto com o modo "só JSON": aí o JSON vem no texto.
@@ -1013,17 +1033,30 @@ async function geminiTexto(sistema, mensagem, interno) {
       resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': IA_CHAVE }, body: JSON.stringify(corpo), signal: ctl.signal
       });
-    } catch (e) { clearTimeout(t); return null; }
+    } catch (e) { clearTimeout(t); iaErro = 'rede'; continue; }
     clearTimeout(t);
-    // Chave recusada: não adianta outro modelo. Modelo que não existe mais ou sem cota: o próximo.
-    if (resp.status === 401) return null;
-    if (!resp.ok) continue;
+    if (!resp.ok) {
+      const msg = (await resp.json().catch(() => null))?.error?.message || '';
+      // Chave recusada: não adianta outro modelo. Sem cota ou modelo que saiu do ar: o próximo.
+      if (resp.status === 401 || /API key/i.test(msg) || (resp.status === 403 && !pesquisar)) { iaErro = 'chave'; return null; }
+      iaErro = resp.status === 429 ? 'cota' : 'modelo:' + resp.status;
+      continue;
+    }
     const j = await resp.json().catch(() => null);
-    const partes = j?.candidates?.[0]?.content?.parts || [];
-    return partes.filter(p => !p.thought).map(p => p.text || '').join('');
+    const texto = (j?.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
+    // Sem o JSON na resposta (às vezes acontece com a pesquisa): tenta o próximo.
+    if (texto.includes('{')) { iaErro = ''; return texto; }
+    iaErro = 'formato';
   }
   return null;
 }
+const IA_ERROS = {
+  chave: 'O Gemini recusou a chave. Confira a chave em Perfis.',
+  cota: 'A cota grátis do Gemini acabou por agora. Tente de novo daqui a pouco.',
+  rede: 'Não consegui falar com o Gemini. Confira a internet e tente de novo.',
+  formato: 'O Gemini respondeu de um jeito que eu não entendi. Tente de novo.'
+};
+const textoErroIA = () => IA_ERROS[iaErro] || `Não consegui responder agora${iaErro.startsWith('modelo:') ? ` (o Gemini deu erro ${iaErro.slice(7)})` : ''}. Tente de novo.`;
 
 async function iaAcharNoTMDB(item) {
   const serie = /^s/i.test(String(item.tipo || '')), midia = serie ? 'tv' : 'movie';
@@ -1104,7 +1137,7 @@ async function perguntarIA(pedido, interno = false) {
   if (!texto) return null;
   const a = texto.indexOf('{'), b = texto.lastIndexOf('}');
   if (a < 0 || b <= a) return null;
-  let lido; try { lido = JSON.parse(texto.slice(a, b + 1)); } catch (e) { return null; }
+  let lido; try { lido = JSON.parse(texto.slice(a, b + 1)); } catch (e) { iaErro = 'formato'; return null; }
   const pedidos = (Array.isArray(lido.titulos) ? lido.titulos : []).slice(0, 20);
   const achados = await Promise.all(pedidos.map(item => iaAcharNoTMDB(item).catch(() => null)));
   const itens = [], ja = new Set();
@@ -1173,7 +1206,7 @@ function iaLimpa() { iaVez++; ia = null; iaPerguntando = false; iaFalhou = false
 function desenhaIA() {
   const el = $('resIA'); if (!el) return false;
   if (iaPerguntando) { el.innerHTML = `<p class="iapensa">${ICO_IA}Pensando…</p>`; return true; }
-  if (iaFalhou) { el.innerHTML = '<p class="nada">Não consegui falar com o assistente agora. Tente de novo.</p>'; return true; }
+  if (iaFalhou) { el.innerHTML = `<p class="nada">${esc(textoErroIA())}</p>`; return true; }
   if (!ia) { el.innerHTML = ''; return false; }
   el.innerHTML = `<p class="iafrase">${ICO_IA}<span>${esc(ia.frase)}</span></p>` + (ia.itens.length
     ? `<div class="grade">${ia.itens.map((s, n) => `<button class="pc" data-ia="${n}"><span class="th">${capaHTML(s.x, 'w185')}</span><b>${esc(s.x.titulo)}</b><small>${esc(s.motivo || [s.x.ano, tipo(s.x)].filter(Boolean).join(' · '))}</small></button>`).join('')}</div>` : '');
@@ -2101,7 +2134,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612281223';
+const VERSAO = '202612281235';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;

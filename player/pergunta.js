@@ -5,9 +5,6 @@
 // Gemini, a chave do TMDB e a memória do assistente.
 
 const ICO_IA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2.5l1.9 5.6 5.6 1.9-5.6 1.9L10 17.5l-1.9-5.6L2.5 10l5.6-1.9z"/><path d="M18.5 13.5l1 2.9 2.9 1-2.9 1-1 2.9-1-2.9-2.9-1 2.9-1z"/></svg>';
-const MODELOS = [['gemini-3.5-flash', 'low', true], ['gemini-3.5-flash', 'low', false], ['gemini-3.5-flash', null, false],
-  ['gemini-3.5-flash-lite', null, false], ['gemini-flash-lite-latest', null, false], ['gemini-3.1-flash-lite', null, false]];
-
 const lista = (txt) => { try { const v = JSON.parse(txt || '[]'); return Array.isArray(v) ? v : []; } catch (_) { return []; } };
 const hojeISO = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 
@@ -84,8 +81,33 @@ async function elenco(c, ctx) {
   return lista16;
 }
 
+// Os nomes dos modelos mudam (os velhos saem do ar): a lista vem da própria API, a Flash estável
+// mais nova primeiro, e os apelidos "latest" de reserva. O mesmo do Pipoca e da TV.
+let modelos = null;
+let erro = '';
+async function modelosIA(chave) {
+  if (modelos) return modelos;
+  let nomes = [];
+  try {
+    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000', { headers: { 'x-goog-api-key': chave } });
+    if (r.ok) nomes = ((await r.json()).models || []).filter((m) => (m.supportedGenerationMethods || []).includes('generateContent')).map((m) => String(m.name).replace(/^models\//, ''));
+  } catch (_) {}
+  const versao = (n) => Number((/^gemini-(\d+(?:\.\d+)?)/.exec(n) || [])[1]) || 0;
+  const estaveis = nomes.filter((n) => /^gemini-\d+(\.\d+)?-flash(-lite)?$/.test(n)).sort((a, b) => versao(b) - versao(a));
+  const cheios = estaveis.filter((n) => !n.endsWith('-lite'));
+  const leves = estaveis.filter((n) => n.endsWith('-lite'));
+  const principal = cheios[0] || 'gemini-flash-latest';
+  const lista = [[principal, 'low', true], [principal, 'low', false], [principal, null, false]];
+  for (const m of ['gemini-flash-latest', cheios[1], leves[0], 'gemini-flash-lite-latest']) {
+    if (m && !lista.some((l) => l[0] === m)) lista.push([m, null, false]);
+  }
+  if (nomes.length) modelos = lista;
+  return lista;
+}
+
 async function gemini(chave, sistema, mensagem) {
-  for (const [modelo, pensar, pesquisar] of MODELOS) {
+  erro = 'modelo';
+  for (const [modelo, pensar, pesquisar] of await modelosIA(chave)) {
     const config = { maxOutputTokens: 3000 };
     if (!pesquisar) config.responseMimeType = 'application/json';
     if (pensar) config.thinkingConfig = { thinkingLevel: pensar };
@@ -98,15 +120,28 @@ async function gemini(chave, sistema, mensagem) {
       r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': chave }, body: JSON.stringify(corpo), signal: ctl.signal
       });
-    } catch (_) { clearTimeout(t); return null; }
+    } catch (_) { clearTimeout(t); erro = 'rede'; continue; }
     clearTimeout(t);
-    if (r.status === 401) return null;
-    if (!r.ok) continue;
+    if (!r.ok) {
+      const msg = (await r.json().catch(() => null))?.error?.message || '';
+      if (r.status === 401 || /API key/i.test(msg) || (r.status === 403 && !pesquisar)) { erro = 'chave'; return null; }
+      erro = r.status === 429 ? 'cota' : 'modelo:' + r.status;
+      continue;
+    }
     const j = await r.json().catch(() => null);
-    return (j?.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('');
+    const texto = (j?.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('');
+    if (texto.includes('{')) { erro = ''; return texto; }
+    erro = 'formato';
   }
   return null;
 }
+const ERROS = {
+  chave: 'O Gemini recusou a chave. Confira a chave no Pipoca, em Perfis.',
+  cota: 'A cota grátis do Gemini acabou por agora. Tente de novo daqui a pouco.',
+  rede: 'Não consegui falar com o Gemini. Confira a internet e tente de novo.',
+  formato: 'O Gemini respondeu de um jeito que eu não entendi. Tente de novo.'
+};
+const textoErro = () => ERROS[erro] || `Não consegui responder agora${erro.startsWith('modelo:') ? ` (o Gemini deu erro ${erro.slice(7)})` : ''}. Tente de novo.`;
 
 async function mudarMemoria(c, lembrar, esquecer) {
   const tirar = new Set(esquecer.map((t) => String(t).toLowerCase()));
@@ -146,7 +181,7 @@ async function perguntar(c, ctx, pergunta, gente) {
   if (!texto) return null;
   const a = texto.indexOf('{'), b = texto.lastIndexOf('}');
   let lido;
-  try { lido = JSON.parse(texto.slice(a, b + 1)); } catch (_) { return null; }
+  try { lido = JSON.parse(texto.slice(a, b + 1)); } catch (_) { erro = 'formato'; return null; }
   const frase = String(lido.frase || '');
   anterior = { pergunta, frase };
   const lembrar = Array.isArray(lido.lembrar) ? lido.lembrar : [];
@@ -200,7 +235,7 @@ export function painelPerguntar(box, ctx) {
       if (!c.chave) { mostra(''); resposta.appendChild(el('p', 'iaNada', 'Para perguntar, coloque a chave do Gemini no Pipoca, em Perfis.')); return; }
       const r = await perguntar(c, ctx, pergunta, gente);
       resposta.textContent = '';
-      if (!r) { resposta.appendChild(el('p', 'iaNada', 'Não consegui responder agora. Tente de novo.')); return; }
+      if (!r) { resposta.appendChild(el('p', 'iaNada', textoErro())); return; }
       const f = el('p', 'iaFrase');
       f.innerHTML = ICO_IA;
       f.appendChild(el('span', '', r.frase));
