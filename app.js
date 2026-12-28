@@ -79,7 +79,14 @@ function bancoSupabase() {
     async rever() { const d = ok(await sb.from('config').select('chave,valor').like('chave', 'rever:%')); return Object.fromEntries(d.map(r => [r.chave.slice(6), new Set(lista(r.valor))])); },
     async gravarRever(pid, set) { ok(await sb.from('config').upsert({ chave: 'rever:' + pid, valor: JSON.stringify([...set]) })); },
     async noiteLer() { return ok(await sb.from('config').select('chave,valor').like('chave', 'noite%')); },
-    async assistidos() { const d = ok(await sb.from('config').select('chave,valor').like('chave', 'assistido:%')); return Object.fromEntries(d.map(r => { try { return [r.chave.slice(10), JSON.parse(r.valor).quem || []]; } catch (e) { return [r.chave.slice(10), []]; } })); },
+    async assistidos() {
+      const d = ok(await sb.from('config').select('chave,valor').like('chave', 'assistido:%'));
+      assistidoEm = {};
+      return Object.fromEntries(d.map(r => {
+        try { const v = JSON.parse(r.valor); if (v.quando) assistidoEm[r.chave.slice(10)] = v.quando; return [r.chave.slice(10), v.quem || []]; }
+        catch (e) { return [r.chave.slice(10), []]; }
+      }));
+    },
     ouvir(cb) { sb.channel('casa').on('postgres_changes', { event: '*', schema: 'public', table: 'marcacoes' }, cb).subscribe(); }
   };
 }
@@ -168,6 +175,8 @@ let rever = {};
 // O que a casa assistiu pelo Pipoca (filme até o fim, com nota no final): título → quem assistiu.
 // É o que mais conta do gosto, principalmente o que viram juntos.
 let assistidos = {};
+// Quando cada um foi assistido (para o assistente saber qual foi o último).
+let assistidoEm = {};
 const bonusAssistido = r => r.status === 'visto' && (r.nota || 0) >= 4 && assistidos[kr(r)] ? (assistidos[kr(r)].length >= 2 ? 2 : 1) : 0;
 const marc = new Map();
 // Veria de novo: só vale para o que a pessoa marcou como visto
@@ -337,7 +346,7 @@ const sinais = x => perfis.map(p => p.id).filter(q => q !== eu).map(q => [q, mk(
 // ---------- Notas do IMDb e do Rotten Tomatoes (pelo MDBList, com a chave da casa)
 let MDB = null, mdbParado = false;
 // Só se a chave do Gemini já está no banco da casa (a TV é que usa)
-let IA_OK = false;
+let IA_OK = false, IA_CHAVE = null, iaMemoria = [];
 const pedidosExt = new Map();
 const fmt1 = n => (Math.round(n * 10) / 10).toFixed(1).replace('.', ',');
 function notasExt(x) {
@@ -775,7 +784,7 @@ function abrePerfis() {
     ${MDB ? '<p>Ligado. As etiquetas aparecem nos cartazes e na ficha.</p>' : `<p>Cole a chave do MDBList (mdblist.com, Preferences, API Access). Basta uma vez para a casa toda.</p>
     <div class="perf"><input id="chaveMdb" type="password" autocomplete="off" spellcheck="false" aria-label="Chave do MDBList" placeholder="Chave do MDBList"><button id="salvaMdb">Salvar</button></div><p class="erro" id="erroMdb" role="status"></p>`}
     <h3 style="font-size:24px;margin-top:20px">Pedir ao Gemini (na TV)</h3>
-    ${IA_OK ? '<p>Ligado. Na busca da TV, dite um pedido, tipo “um suspense curto que a Carol ainda não viu”.</p>' : `<p>Cole uma chave da API do Gemini (aistudio.google.com, API Keys). Basta uma vez para a casa toda.</p>
+    ${IA_OK ? '<p>Ligado. Toque em Perguntar (aqui no topo ou na TV) e peça, tipo “um suspense curto que a Carol ainda não viu”.</p>' : `<p>Cole uma chave da API do Gemini (aistudio.google.com, API Keys). Basta uma vez para a casa toda.</p>
     <div class="perf"><input id="chaveIA" type="password" autocomplete="off" spellcheck="false" aria-label="Chave da API do Gemini" placeholder="Chave da API do Gemini"><button id="salvaIA">Salvar</button></div><p class="erro" id="erroIA" role="status"></p>`}
     <h3 style="font-size:24px;margin-top:20px">Tema</h3><p>A cor de destaque deste aparelho. O fundo e os textos acompanham.</p>
     <div class="temas">${(window.PipocaTema ? PipocaTema.lista : []).map(t => `<button class="tema" data-tema="${t.id}" aria-pressed="${PipocaTema.atual() === t.id}"><span style="background:${t.quero}"></span>${t.nome}</button>`).join('')}</div>
@@ -793,7 +802,7 @@ function abrePerfis() {
       // Só pergunta quais modelos a chave enxerga: não gasta nada
       const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', { headers: { 'x-goog-api-key': v } });
       if (!r.ok) { $('erroIA').textContent = r.status === 400 || r.status === 401 || r.status === 403 ? 'O Gemini não aceitou essa chave. Se ela é antiga, crie uma nova no AI Studio.' : 'Não consegui testar agora (' + r.status + ').'; return; }
-      await B.gravarConfig('gemini_key', v); IA_OK = true;
+      await B.gravarConfig('gemini_key', v); IA_OK = true; IA_CHAVE = v;
       toast('Pedidos ao Gemini ligados na TV.'); abrePerfis();
     } catch (e) { $('erroIA').textContent = 'Não consegui testar agora. Confira a internet.'; }
   };
@@ -867,8 +876,21 @@ const linhaPessoa = (p, n) => {
   return `<div class="row pessoa-busca" data-pb="${n}" role="button" tabindex="0"><span class="th ft">${f ? `<img src="${f}" alt="" loading="lazy">` : ini}</span>
     <span style="flex:1;min-width:0"><h3>${esc(p.nome)}</h3><p>${PAPEL_NOME[p.papel]} · ver os filmes e séries</p></span></div>`;
 };
-$('qBusca').addEventListener('input', () => { clearTimeout(busca.t); busca.t = setTimeout(busca, 380); });
-$('qBusca').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); clearTimeout(busca.t); busca(); $('qBusca').blur(); } });
+$('qBusca').addEventListener('input', () => {
+  clearTimeout(busca.t); busca.t = setTimeout(busca, 380);
+  // Uma frase (4 palavras ou mais) vai para o assistente quando a pessoa para de digitar.
+  const v = $('qBusca').value.trim();
+  clearTimeout(perguntarNaBusca.t);
+  if (ia && ia.pedido !== v && palavras(v) < 2) { iaLimpa(); desenhaBusca(); }
+  if (IA_CHAVE && palavras(v) >= 4) perguntarNaBusca.t = setTimeout(() => perguntarNaBusca(v), 1400);
+});
+$('qBusca').addEventListener('keydown', e => {
+  if (e.key !== 'Enter') return;
+  e.preventDefault(); clearTimeout(busca.t); clearTimeout(perguntarNaBusca.t);
+  const v = $('qBusca').value.trim();
+  if (IA_CHAVE && palavras(v) >= 4) perguntarNaBusca(v); else busca();
+  $('qBusca').blur();
+});
 async function busca() {
   const q = $('qBusca').value.trim();
   if (q === buscaTexto && (buscaRes || buscaEstado)) return;
@@ -933,10 +955,13 @@ async function explora() {
   desenhaBusca();
 }
 function desenhaBusca() {
-  const res = $('resBusca'), pv = $('paraVoce'), procurando = buscaTexto.length >= 2;
+  const res = $('resBusca'), pv = $('paraVoce');
+  const comIA = desenhaIA();
+  const procurando = buscaTexto.length >= 2 || comIA;
   const ex = $('explorar');
   if (ex) { ex.hidden = procurando; if (!procurando) desenhaExplorar(); }
-  if (!procurando) res.innerHTML = '';
+  // A resposta do assistente fica no lugar da busca por nome.
+  if (!procurando || comIA) res.innerHTML = '';
   else if (buscaEstado === 'buscando' && !buscaRes) res.innerHTML = '<p class="nada">Procurando…</p>';
   else if (buscaEstado === 'erro') res.innerHTML = '<p class="nada">Não consegui buscar agora. Confira a internet.</p>';
   else if (buscaRes && !buscaRes.length) res.innerHTML = `<p class="nada">Não achei nada com “${esc(buscaTexto)}”. Tente o nome em inglês ou o original.</p>`;
@@ -961,6 +986,225 @@ $('resBusca').addEventListener('click', e => {
   const x = achaBusca(b.dataset.b); if (x) abreFicha(x);
 });
 $('resBusca').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.matches('[data-b]')) e.target.click(); });
+
+// ---------- Assistente: pedidos e perguntas ao Gemini, com o gosto e a memória da casa.
+// O mesmo da Apple TV: lista ("10 filmes de guerra mais aclamados"), pergunta ("quem dirigiu?"),
+// memória ("adoramos esse, queremos mais desse diretor") e ações ("põe na lista da Carol",
+// "toca o primeiro", "continua o filme francês").
+const ICO_IA = '<svg class="icoia" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 2.5l1.9 5.6 5.6 1.9-5.6 1.9L10 17.5l-1.9-5.6L2.5 10l5.6-1.9z"/><path d="M18.5 13.5l1 2.9 2.9 1-2.9 1-1 2.9-1-2.9-2.9-1 2.9-1z"/></svg>';
+const MODELOS_IA = [['gemini-3.5-flash', 'low', true], ['gemini-3.5-flash', 'low', false], ['gemini-3.5-flash', null, false],
+  ['gemini-3.5-flash-lite', null, false], ['gemini-flash-lite-latest', null, false], ['gemini-3.1-flash-lite', null, false]];
+let iaConversa = null;
+const hojeISO = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+const palavras = t => String(t || '').trim().split(/\s+/).filter(Boolean).length;
+
+async function geminiTexto(sistema, mensagem, interno) {
+  for (const [modelo, pensar, pesquisar] of MODELOS_IA) {
+    if (interno && pesquisar) continue;
+    const config = { maxOutputTokens: 4000 };
+    // A busca do Google não anda junto com o modo "só JSON": aí o JSON vem no texto.
+    if (!pesquisar) config.responseMimeType = 'application/json';
+    if (pensar) config.thinkingConfig = { thinkingLevel: pensar };
+    const corpo = { system_instruction: { parts: [{ text: sistema }] }, contents: [{ role: 'user', parts: [{ text: mensagem }] }], generationConfig: config };
+    if (pesquisar) corpo.tools = [{ google_search: {} }];
+    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), pesquisar ? 40000 : 30000);
+    let resp;
+    try {
+      resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': IA_CHAVE }, body: JSON.stringify(corpo), signal: ctl.signal
+      });
+    } catch (e) { clearTimeout(t); return null; }
+    clearTimeout(t);
+    // Chave recusada: não adianta outro modelo. Modelo que não existe mais ou sem cota: o próximo.
+    if (resp.status === 401) return null;
+    if (!resp.ok) continue;
+    const j = await resp.json().catch(() => null);
+    const partes = j?.candidates?.[0]?.content?.parts || [];
+    return partes.filter(p => !p.thought).map(p => p.text || '').join('');
+  }
+  return null;
+}
+
+async function iaAcharNoTMDB(item) {
+  const serie = /^s/i.test(String(item.tipo || '')), midia = serie ? 'tv' : 'movie';
+  const p = { query: String(item.titulo || ''), include_adult: false };
+  if (!p.query) return null;
+  let j = null;
+  if (item.ano) j = await tmdb('/search/' + midia, { ...p, [serie ? 'first_air_date_year' : 'year']: item.ano }).catch(() => null);
+  if (!j?.results?.length) j = await tmdb('/search/' + midia, p).catch(() => null);
+  const r = j?.results?.[0]; if (!r) return null;
+  const x = norm(r, midia);
+  return x && x.titulo ? { x, motivo: String(item.motivo || '') } : null;
+}
+
+async function iaMudarMemoria(lembrar, esquecer) {
+  const tirar = new Set(esquecer.map(t => String(t).toLowerCase()));
+  let nova = iaMemoria.filter(t => !tirar.has(t.toLowerCase()));
+  for (const n of lembrar) {
+    const limpa = String(n || '').trim();
+    if (limpa && !nova.some(t => t.toLowerCase() === limpa.toLowerCase())) nova.push(limpa);
+  }
+  nova = nova.slice(-40);
+  if (JSON.stringify(nova) === JSON.stringify(iaMemoria)) return;
+  try { await B.gravarConfig('ia:memoria', JSON.stringify(nova)); iaMemoria = nova; iaFileira = null; LS.set('pipoca.ia.fileira', null); } catch (e) {}
+}
+
+// interno: a fileira "O Pipoca acha que vocês vão curtir" (sem conversa, sem ações, sem pesquisa).
+async function perguntarIA(pedido, interno = false) {
+  if (!IA_CHAVE) return null;
+  const rows = [...marc.values()];
+  const ano = r => r.ano ? ` (${r.ano})` : '';
+  const gosto = perfis.map(p => {
+    const dela = rows.filter(r => r.perfil === p.id);
+    const notas = dela.filter(r => r.status === 'visto' && r.nota).slice(0, 30).map(r => `${r.titulo}${ano(r)}: ${r.nota}/5`);
+    const viu = dela.filter(r => r.status === 'visto' && !r.nota).slice(0, 30).map(r => r.titulo);
+    const quer = dela.filter(r => r.status === 'quero').slice(0, 20).map(r => r.titulo + ano(r));
+    const fora = dela.filter(r => r.status === 'fora').slice(0, 12).map(r => r.titulo);
+    return `${p.nome}:\n- notas que deu: ${notas.join('; ')}\n- já viu: ${viu.join('; ')}\n- quer ver: ${quer.join('; ')}\n- não quer: ${fora.join('; ')}`;
+  });
+  const nomeDe = k => rows.find(r => kr(r) === k)?.titulo;
+  const juntos = Object.keys(assistidos).map(nomeDe).filter(Boolean).slice(0, 20);
+  let ultimo = null;
+  const ult = Object.entries(assistidoEm).sort((a, b) => (a[1] < b[1] ? 1 : -1))[0];
+  if (ult && nomeDe(ult[0])) ultimo = `${nomeDe(ult[0])} (em ${String(ult[1]).slice(0, 10)}, com ${(assistidos[ult[0]] || []).map(nome).join(', ')})`;
+  const vendoAgora = (nuvioNuvem || continuarCopia() || []).slice(0, 8);
+  const vendo = vendoAgora.map((c, i) => `[${i}] ${c.nome}${c.ep ? ' (' + c.ep + ')' : ''}`);
+  const sistema = `Você é o Pipoca, o assistente de filmes e séries de uma casa (eles falam português do Brasil e moram no Reino Unido). ` +
+    `Você recebe um pedido ou uma pergunta e o gosto de cada pessoa. Seja um assistente de cinema livre e esperto: ` +
+    `responda perguntas (quem dirigiu, se vale a pena, curiosidades, em que ordem ver uma franquia, o que combina com o ` +
+    `momento) e monte listas. Quando a pessoa pede uma quantidade ("10 filmes", "os 20 melhores"), traga exatamente essa ` +
+    `quantidade, até 20. Sem quantidade pedida, traga de 6 a 8. Para listas objetivas (os mais aclamados, os premiados, uma ` +
+    `franquia, um diretor), siga o pedido ao pé da letra, mesmo com títulos que a casa já viu. Para sugestões do que ver ` +
+    `agora, use o gosto de quem vai assistir: as notas de 1 a 5 e o que viram juntos pelo Pipoca contam mais, e evite o ` +
+    `que alguém já viu ou não quer, a não ser que peçam para rever. Só títulos que existem de verdade. Se for só uma ` +
+    `pergunta sem títulos para mostrar, a lista pode vir vazia. Para coisas recentes ou que mudam (lançamentos, notas ` +
+    `do Rotten Tomatoes, bilheteria, prêmios), pesquise antes de responder; hoje é ${hojeISO()}. O pedido pode vir de um ` +
+    `ditado, que às vezes sai em inglês: se ele parecer um monte de palavras em inglês sem sentido, é português falado e ` +
+    `escrito como se fosse inglês. Entenda pelo som (por exemplo, "Kerry oom fill me day tear ore" é "quero um filme de terror"). ` +
+    `Você tem uma memória da casa: as anotações abaixo. Quando a pessoa contar algo que vale para as próximas vezes ` +
+    `(que amaram um filme e querem mais daquele tipo ou daquele diretor, que alguém não curte violência, que gostam de ` +
+    `filmes curtos em dia de semana), anote em "lembrar" frases curtas e completas, com nomes de pessoas, títulos e ` +
+    `diretores. "Esse filme", sem nome, é o último que viram pelo Pipoca. Se pedirem para esquecer algo, ponha em ` +
+    `"esquecer" o texto exato da anotação. Não anote o que já está nas anotações. Você também pode agir, mas só quando ` +
+    `pedirem: "acoes" com {"tipo": "quero", "item": 0, "quem": ["Carol"]} para pôr o título número 0 da sua lista no ` +
+    `Quero ver de alguém (sem "quem", de quem está escolhendo), {"tipo": "tocar", "item": 0} para dar play e ` +
+    `{"tipo": "abrir", "item": 0} para abrir a ficha. Para continuar algo que estavam vendo ("continua o filme francês ` +
+    `que eu via com a Carol"), use {"tipo": "continuar", "vendo": 0} com o número da lista "Vendo agora". ` +
+    `Responda somente com JSON, neste formato: ` +
+    `{"frase": "a resposta, simpática e direta: uma frase para uma lista, até 4 frases para uma pergunta", ` +
+    `"titulos": [{"titulo": "título original", "ano": 2014, "tipo": "filme" ou "serie", ` +
+    `"motivo": "por que está na lista, em até 12 palavras"}], "lembrar": [], "esquecer": [], "acoes": []}`;
+  const antes = interno || !iaConversa ? '' : `Pergunta anterior: ${iaConversa.pedido}\nSua resposta: ${iaConversa.resposta} Títulos: ${iaConversa.titulos.join('; ')}\n(Se o pedido novo continuar essa conversa, use isso.)\n\n`;
+  const mensagem = `${antes}Quem vai assistir: ${grupo().map(nome).join(', ')}.\n` +
+    `Anotações sobre a casa: ${iaMemoria.length ? iaMemoria.join(' | ') : 'nenhuma ainda'}.\n` +
+    `Último que viram pelo Pipoca: ${ultimo || 'nenhum ainda'}.\n` +
+    `Vendo agora (para continuar): ${vendo.length ? vendo.join('; ') : 'nada'}.\n` +
+    `Viram juntos pelo Pipoca: ${juntos.join('; ')}.\nGosto da casa:\n${gosto.join('\n')}\n\nPedido: ${pedido}`;
+  const texto = await geminiTexto(sistema, mensagem, interno);
+  if (!texto) return null;
+  const a = texto.indexOf('{'), b = texto.lastIndexOf('}');
+  if (a < 0 || b <= a) return null;
+  let lido; try { lido = JSON.parse(texto.slice(a, b + 1)); } catch (e) { return null; }
+  const pedidos = (Array.isArray(lido.titulos) ? lido.titulos : []).slice(0, 20);
+  const achados = await Promise.all(pedidos.map(item => iaAcharNoTMDB(item).catch(() => null)));
+  const itens = [], ja = new Set();
+  for (const s of achados) if (s && !ja.has(chave(s.x))) { ja.add(chave(s.x)); itens.push(s); }
+  const frase = String(lido.frase || '');
+  if (!itens.length && !frase) return null;
+  if (interno) return { pedido, frase, itens, acoes: [] };
+  iaConversa = { pedido, resposta: frase, titulos: itens.map(s => s.x.titulo) };
+  const lembrar = Array.isArray(lido.lembrar) ? lido.lembrar : [], esquecer = Array.isArray(lido.esquecer) ? lido.esquecer : [];
+  if (lembrar.length || esquecer.length) await iaMudarMemoria(lembrar, esquecer);
+  const acoes = [];
+  for (const ac of (Array.isArray(lido.acoes) ? lido.acoes : [])) {
+    const tipoA = String(ac?.tipo || '').toLowerCase();
+    if (tipoA === 'continuar') {
+      const v = Number.isInteger(ac.vendo) ? ac.vendo : ac.item;
+      if (Number.isInteger(v) && vendoAgora[v]?.link) acoes.push({ tipo: 'continuar', link: vendoAgora[v].link });
+      continue;
+    }
+    const s = Number.isInteger(ac?.item) ? achados[ac.item] : null;
+    if (!s) continue;
+    if (tipoA === 'quero') {
+      const nomes = Array.isArray(ac.quem) ? ac.quem.map(n => String(n).toLowerCase()) : [];
+      const ids = nomes.length ? perfis.filter(p => nomes.some(n => n.split(' ')[0] === p.nome.toLowerCase().split(' ')[0])).map(p => p.id) : grupo();
+      if (ids.length) acoes.push({ tipo: 'quero', x: s.x, ids });
+    } else if (tipoA === 'tocar' || tipoA === 'abrir') acoes.push({ tipo: tipoA, x: s.x });
+  }
+  return { pedido, frase, itens, acoes };
+}
+
+// Põe no "Quero ver" de outra pessoa (a de quem está escolhendo vai pelo caminho normal).
+function iaQuero(x, pid) {
+  if (pid === eu) { if (!minha(x)) agir(x, 'quero', false); return; }
+  if (mk(pid, x)) return;
+  const row = { perfil: pid, midia: x.midia, tmdb_id: x.id, status: 'quero', nota: null, titulo: x.titulo, poster: x.poster, ano: x.ano, generos: x.generos, lingua: x.lingua || null, atualizado: new Date().toISOString() };
+  marc.set(kRow(row), row);
+  B.gravar(row).catch(falhou);
+}
+function iaExecutar(acoes) {
+  for (const a of acoes) {
+    if (a.tipo === 'quero') { a.ids.forEach(pid => iaQuero(a.x, pid)); toast(`${a.x.titulo} foi para a lista de ${a.ids.map(nome).join(' e ')}.`); }
+    else if (a.tipo === 'abrir') abreFicha({ ...a.x });
+    else if (a.tipo === 'tocar') {
+      // Série: a ficha, que já sabe o episódio certo. Filme: direto no play.
+      if (a.x.midia === 'tv') abreFicha({ ...a.x });
+      else location.href = linkTocar(a.x.midia, a.x.id, null, null, 0, { nome: a.x.titulo, fundo: img(a.x.fundo, 'w1280') });
+      return;
+    } else if (a.tipo === 'continuar') { location.href = a.link; return; }
+  }
+}
+
+// Na busca: a resposta do assistente fica no lugar da busca por nome.
+let ia = null, iaPerguntando = false, iaFalhou = false, iaVez = 0;
+async function perguntarNaBusca(pedido) {
+  pedido = String(pedido || '').trim();
+  if (!pedido) return;
+  if (!IA_CHAVE) { toast(DEMO ? 'O assistente não funciona no modo demonstração.' : 'Para perguntar, coloque a chave do Gemini em Perfis.'); return; }
+  if (ia && ia.pedido === pedido) return;
+  const vez = ++iaVez;
+  iaPerguntando = true; iaFalhou = false; ia = null; desenhaBusca();
+  const r = await perguntarIA(pedido).catch(() => null);
+  if (vez !== iaVez) return;
+  iaPerguntando = false; ia = r; iaFalhou = !r; desenhaBusca();
+  if (r && r.acoes.length) iaExecutar(r.acoes);
+}
+function iaLimpa() { iaVez++; ia = null; iaPerguntando = false; iaFalhou = false; }
+function desenhaIA() {
+  const el = $('resIA'); if (!el) return false;
+  if (iaPerguntando) { el.innerHTML = `<p class="iapensa">${ICO_IA}Pensando…</p>`; return true; }
+  if (iaFalhou) { el.innerHTML = '<p class="nada">Não consegui falar com o assistente agora. Tente de novo.</p>'; return true; }
+  if (!ia) { el.innerHTML = ''; return false; }
+  el.innerHTML = `<p class="iafrase">${ICO_IA}<span>${esc(ia.frase)}</span></p>` + (ia.itens.length
+    ? `<div class="grade">${ia.itens.map((s, n) => `<button class="pc" data-ia="${n}"><span class="th">${capaHTML(s.x, 'w185')}</span><b>${esc(s.x.titulo)}</b><small>${esc(s.motivo || [s.x.ano, tipo(s.x)].filter(Boolean).join(' · '))}</small></button>`).join('')}</div>` : '');
+  return true;
+}
+$('resIA').addEventListener('click', e => {
+  const b = e.target.closest('[data-ia]'); if (!b || !ia) return;
+  const s = ia.itens[+b.dataset.ia]; if (s) abreFicha({ ...s.x });
+});
+$('bPerguntar').addEventListener('click', e => { e.preventDefault(); perguntarNaBusca($('qBusca').value); $('qBusca').blur(); });
+$('perguntarTopo').addEventListener('click', () => {
+  vaiPara('buscar');
+  const q = $('qBusca');
+  setTimeout(() => { q.focus(); }, 60);
+});
+
+// A fileira do topo do "Para você": o que o assistente acha, com a memória da casa.
+let iaFileira = LS.get('pipoca.ia.fileira', null), iaFileiraPromessa = null;
+const PEDIDO_FILEIRA = 'Monte uma lista de 10 filmes ou séries para a casa ver em seguida, a partir das anotações sobre a casa e do gosto de cada um. Nada que alguém já viu ou não quer. A frase diz em poucas palavras o porquê da lista.';
+function ligaFileiraIA(forcar) {
+  if (!IA_CHAVE || iaFileiraPromessa) return;
+  if (!forcar && iaFileira && Date.now() - iaFileira.t < 6 * 3600e3) return;
+  iaFileiraPromessa = perguntarIA(PEDIDO_FILEIRA, true).then(r => {
+    const itens = (r?.itens || []).map(s => s.x).filter(temCapa);
+    if (itens.length >= 4) {
+      iaFileira = { t: Date.now(), frase: r.frase, itens };
+      LS.set('pipoca.ia.fileira', iaFileira);
+      if (aba === 'buscar') desenhaBusca();
+    }
+  }).catch(() => {}).finally(() => { iaFileiraPromessa = null; });
+}
 
 // ---------- Para você: porque gostou de X, do mesmo diretor, com o mesmo ator, história parecida
 let pvCache = null, pvPromessa = null;
@@ -1075,14 +1319,20 @@ function desenhaParaVoce() {
     ligaParaVoce();
     return;
   }
+  ligaFileiraIA();
+  const fia = iaFileira ? iaFileira.itens.filter(x => !minha(x)) : [];
+  const htmlIA = fia.length >= 3 ? `<h4 class="fpv fia">${ICO_IA}O Pipoca acha que vocês vão curtir</h4>${iaFileira.frase ? `<p class="sub">${esc(iaFileira.frase)}</p>` : ''}
+    <div class="fil">${fia.map(x => `<button class="pc" data-pvia="${esc(chave(x))}"><span class="th">${capaHTML(x, 'w185')}</span><b>${esc(x.titulo)}</b><small>${[x.ano, tipo(x)].filter(Boolean).map(esc).join(' · ')}</small></button>`).join('')}</div>` : '';
   const fil = pvCache.fileiras.map((f, i) => [f, i, f.itens.filter(x => !minha(x))]).filter(([, , it]) => it.length >= 3);
-  pv.innerHTML = '<h3 class="tpv">Para você</h3>' + (fil.length ? fil.map(([f, i, it]) => `<h4 class="fpv">${esc(f.titulo)}</h4>${f.sub ? `<p class="sub">${esc(f.sub)}</p>` : ''}
+  pv.innerHTML = '<h3 class="tpv">Para você</h3>' + htmlIA + (fil.length ? fil.map(([f, i, it]) => `<h4 class="fpv">${esc(f.titulo)}</h4>${f.sub ? `<p class="sub">${esc(f.sub)}</p>` : ''}
     <div class="fil">${it.map(x => `<button class="pc" data-pv="${i}|${esc(chave(x))}"><span class="th">${capaHTML(x, 'w185')}</span><b>${esc(x.titulo)}</b><small>${[x.ano, tipo(x)].filter(Boolean).map(esc).join(' · ')}</small></button>`).join('')}</div>`).join('')
     + `<p style="text-align:center;margin:14px 0 0"><button class="chip" id="pvAtualizar">Atualizar recomendações</button></p>`
     : '<p class="nada">Dê nota 4 ou 5 ao que você já viu, ou marque "Quero ver", e as recomendações aparecem aqui.</p>');
-  const at = $('pvAtualizar'); if (at) at.onclick = () => { pvCache = null; LS.set('pipoca.pv.' + eu, null); pv.innerHTML = '<h3 class="tpv">Para você</h3><p class="nada">Montando suas recomendações…</p>'; ligaParaVoce(true); };
+  const at = $('pvAtualizar'); if (at) at.onclick = () => { ligaFileiraIA(true); pvCache = null; LS.set('pipoca.pv.' + eu, null); pv.innerHTML = '<h3 class="tpv">Para você</h3><p class="nada">Montando suas recomendações…</p>'; ligaParaVoce(true); };
 }
 $('paraVoce').addEventListener('click', e => {
+  const bi = e.target.closest('[data-pvia]');
+  if (bi) { const x = (iaFileira?.itens || []).find(y => chave(y) === bi.dataset.pvia); if (x) abreFicha({ ...x }); return; }
   const b = e.target.closest('[data-pv]'); if (!b || !pvCache) return;
   const [i, ...k] = b.dataset.pv.split('|'), x = (pvCache.fileiras[+i]?.itens || []).find(y => chave(y) === k.join('|'));
   if (x) abreFicha({ ...x });
@@ -1768,7 +2018,9 @@ async function iniciar() {
     if (!(await B.sessao())) { mostra('telaEntrar'); return; }
     if (!DEMO) { TOKEN = await B.lerConfig('tmdb_token'); if (!TOKEN) { mostra('telaChave'); return; } }
     MDB = DEMO ? 'demo' : await B.lerConfig('mdblist_key').catch(() => null);
-    IA_OK = !DEMO && !!(await B.lerConfig('gemini_key').catch(() => null));
+    IA_CHAVE = DEMO ? null : await B.lerConfig('gemini_key').catch(() => null);
+    IA_OK = !!IA_CHAVE;
+    iaMemoria = DEMO ? [] : lista(await B.lerConfig('ia:memoria').catch(() => null));
     perfis = await B.perfis();
     proximos = await B.proximos().catch(() => ({}));
     rever = await B.rever().catch(() => ({}));
