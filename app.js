@@ -29,10 +29,11 @@ const GENEROS = [
 const GENERO = Object.fromEntries(GENEROS.map(([k, , movie, tv]) => [k, { movie, tv }]));
 const FILTROS = [['tudo', 'Tudo'], ['filme', 'Filmes'], ['serie', 'Séries'], ['animacao', 'Animação'], ['anime', 'Anime'], ['doc', 'Documentários']];
 // País de origem na busca: os mais vistos primeiro, depois os outros por ordem alfabética.
-const PAISES = [['', 'Todos os países'], ['US', 'Estados Unidos'], ['BR', 'Brasil'], ['GB', 'Reino Unido'], ['KR', 'Coreia do Sul'],
-  ['JP', 'Japão'], ['FR', 'França'], ['ES', 'Espanha'], ['AR', 'Argentina'], ['MX', 'México'], ['IT', 'Itália'], ['DE', 'Alemanha'],
-  ['AU', 'Austrália'], ['CA', 'Canadá'], ['CL', 'Chile'], ['CN', 'China'], ['CO', 'Colômbia'], ['DK', 'Dinamarca'], ['IN', 'Índia'],
-  ['IE', 'Irlanda'], ['NO', 'Noruega'], ['NZ', 'Nova Zelândia'], ['PT', 'Portugal'], ['SE', 'Suécia'], ['TH', 'Tailândia'], ['TR', 'Turquia']];
+const PAISES = [['', 'Todos os países'], ['US', 'Estados Unidos'], ['BR', 'Brasil'],
+  ['DE', 'Alemanha'], ['AR', 'Argentina'], ['AU', 'Austrália'], ['CA', 'Canadá'], ['CL', 'Chile'], ['CN', 'China'], ['CO', 'Colômbia'],
+  ['KR', 'Coreia do Sul'], ['DK', 'Dinamarca'], ['ES', 'Espanha'], ['FR', 'França'], ['IN', 'Índia'], ['IE', 'Irlanda'], ['IT', 'Itália'],
+  ['JP', 'Japão'], ['MX', 'México'], ['NO', 'Noruega'], ['NZ', 'Nova Zelândia'], ['PT', 'Portugal'], ['GB', 'Reino Unido'],
+  ['SE', 'Suécia'], ['TH', 'Tailândia'], ['TR', 'Turquia']];
 
 // De onde vêm as sugestões de cada filtro (o app alterna entre elas)
 const DISC = (m, extra) => ({ path: '/discover/' + m, midia: m, params: { sort_by: 'popularity.desc', 'vote_count.gte': m === 'movie' ? 100 : 50, include_adult: false, ...extra } });
@@ -967,7 +968,7 @@ function desenhaExplorar() {
   const el = $('explorar'); if (!el) return;
   const ativo = bxTipo !== 'tudo' || bxGen || bxPais;
   const bandeira = bxPais ? `<img class="bandeira" src="bandeiras/${bxPais.toLowerCase()}.svg" width="20" height="15" alt="">` : '<span aria-hidden="true">🌎</span>';
-  el.innerHTML = `<div class="chips">${FILTROS.map(([k, t]) => `<button class="chip" data-bxt="${k}" aria-pressed="${bxTipo === k}">${t}</button>`).join('')}<label class="chip pais" aria-pressed="${!!bxPais}">${bandeira}<select id="bxPais" aria-label="País de origem">${PAISES.map(([c, n], i) => `${i === 4 ? '<option disabled>──────────</option>' : ''}<option value="${c}"${c === bxPais ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>
+  el.innerHTML = `<div class="chips">${FILTROS.map(([k, t]) => `<button class="chip" data-bxt="${k}" aria-pressed="${bxTipo === k}">${t}</button>`).join('')}<label class="chip pais" aria-pressed="${!!bxPais}">${bandeira}<select id="bxPais" aria-label="País de origem">${PAISES.map(([c, n], i) => `${i === 3 ? '<option disabled>──────────</option>' : ''}<option value="${c}"${c === bxPais ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>
     <div class="chips">${GENEROS.map(([k, t]) => `<button class="chip" data-bxg="${k}" aria-pressed="${bxGen === k}">${t}</button>`).join('')}</div>
     ${!ativo ? '' : bxRes === null ? '<p class="nada">Carregando…</p>' : !bxRes.length ? `<p class="nada">Não achei títulos com esse tipo${bxPais ? ', gênero e país' : ' e gênero'}. Tente outro.</p>`
       : `<div class="grade">${bxRes.map((x, n) => `<button class="pc" data-bx="${n}"><span class="th">${capaHTML(x, 'w185')}</span><b>${esc(x.titulo)}</b><small>${[x.ano, tipo(x)].filter(Boolean).map(esc).join(' · ')}</small></button>`).join('')}</div>`}`;
@@ -2179,7 +2180,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612281253';
+const VERSAO = '202612281254';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;
