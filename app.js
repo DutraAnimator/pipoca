@@ -471,7 +471,7 @@ function ligaArrasto(c, x) {
 
 // ---------- Ações
 let hist = [];
-function agir(x, acao, anim = true) {
+function agir(x, acao, anim = true, perguntaNota = true) {
   if (!x) return;
   pendente = false;
   const fazer = () => {
@@ -490,7 +490,7 @@ function agir(x, acao, anim = true) {
     desenhaDeck();
     if (fila.length < 5) encher();
     if (aba !== 'descobrir') desenhaAba();
-    if (acao === 'visto') abreNota(x);
+    if (acao === 'visto' && perguntaNota) abreNota(x);
   };
   const t = topo();
   if (anim && aba === 'descobrir' && t && t.dataset.k === chave(x)) voa(DIR[acao], fazer); else fazer();
@@ -532,6 +532,7 @@ function voltaTela() {
   if (!v) return fecha();
   telaAtual = null;
   if (v.ficha) abreFicha(v.ficha, true); else if (v.pessoa) abrePessoa(v.pessoa.id, v.pessoa.nome, v.pessoa.papel, true);
+  else if (v.noite) abreNoite();
 }
 const BOTAO_VOLTA = () => pilhaTelas.length ? '<button class="fechar volta" id="fVolta" aria-label="Voltar"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg></button>' : '';
 $('fundo').addEventListener('click', e => { if (e.target === $('fundo')) fecha(); });
@@ -611,6 +612,8 @@ function abreFicha(x, voltando = false) {
   };
   $('sheet').querySelectorAll('[data-a]').forEach(b => b.onclick = () => {
     const a = b.dataset.a, naFrente = fila[0] && chave(fila[0]) === chave(x) && aba === 'descobrir';
+    // Aberta pela noite de filme: marca e volta para a votação (Já vi e Sem interesse contam como "Passo").
+    if (pilhaTelas.some(v => v.noite)) { fecha(); agir(x, a, false, false); abreNoite(); return; }
     fecha();
     if (naFrente) agir(x, a); else { agir(x, a, false); }
   });
@@ -1837,13 +1840,20 @@ async function buscaNoite() {
   desenhaPilulaNoite();
   return noiteEstado;
 }
-// Uma pílula no rodapé enquanto a noite está rolando e você ainda não votou em tudo
+// Um aviso pequeno no alto, à direita, enquanto a noite está rolando e você ainda não votou em
+// tudo; e, quando sai o filme, até você ver qual foi (depois some: a noite continua no botão da Casa).
+const noiteVista = () => LS.get('pipoca.noite.vista', '');
 function desenhaPilulaNoite() {
   let p = $('pilulaNoite');
   if (!p) { p = document.createElement('button'); p.id = 'pilulaNoite'; p.className = 'pilulaNoite'; p.onclick = abreNoite; document.body.appendChild(p); }
   const e = noiteEstado;
   const falta = e && e.noite.quem.includes(eu) && !noiteEscolhido(e) && Object.keys(noiteMeus).length < e.noite.cards.length;
-  const saiu = e && noiteEscolhido(e);
+  let saiu = e && noiteEscolhido(e) && noiteVista() !== e.noite.id;
+  if (saiu) {
+    const desde = LS.get('pipoca.noite.saiuEm', null);
+    if (!desde || desde.id !== e.noite.id) LS.set('pipoca.noite.saiuEm', { id: e.noite.id, t: Date.now() });
+    else if (Date.now() - desde.t > 20 * 60000) saiu = false;
+  }
   p.hidden = !(falta || saiu) || !$('fundo').hidden;
   p.textContent = saiu ? '🍿 Saiu o filme da noite!' : '🍿 Noite de filme: vote!';
 }
@@ -1856,7 +1866,7 @@ async function montaCartas(f) {
   const passaG = (m, generos) => !G || (G[m] && (generos || []).includes(Number(G[m])));
   const vistos = new Set(), cartas = [];
   const poe = (m, id, titulo, poster, ano) => {
-    const k = m + '|' + id; if (vistos.has(k) || bloqueado(m, id)) return;
+    const k = m + '|' + id; if (vistos.has(k) || bloqueado(m, id) || f.excluir?.has(k)) return;
     vistos.add(k); cartas.push({ k, midia: m, id, titulo, poster: poster || null, ano: ano || null });
   };
   const curto = async (m, id) => {
@@ -1868,9 +1878,10 @@ async function montaCartas(f) {
     .sort(() => Math.random() - .5);
   for (const r of daLista) { if (cartas.length >= 10) break; if (await curto(r.midia, r.tmdb_id)) poe(r.midia, r.tmdb_id, r.titulo, r.poster, r.ano); }
   // Depois, sugestões populares e bem avaliadas com os mesmos filtros
-  for (let tentativa = 0; cartas.length < 20 && tentativa < 6; tentativa++) {
+  const mais = !!f.excluir?.size, tentativas = mais ? 12 : 6;
+  for (let tentativa = 0; cartas.length < 20 && tentativa < tentativas; tentativa++) {
     const m = midias[tentativa % midias.length];
-    const params = { sort_by: tentativa < 2 ? 'popularity.desc' : 'vote_average.desc', 'vote_count.gte': m === 'movie' ? 400 : 150, include_adult: false, page: 1 + Math.floor(Math.random() * 3) };
+    const params = { sort_by: tentativa % 3 === 2 ? 'vote_average.desc' : tentativa < 2 ? 'popularity.desc' : 'vote_count.desc', 'vote_count.gte': m === 'movie' ? 400 : 150, include_adult: false, page: 1 + Math.floor(Math.random() * (mais ? 8 : 3)) };
     if (G && G[m]) params.with_genres = G[m]; else if (G) continue;
     if (m === 'tv') params.without_genres = SEMTV.join(',');
     if (m === 'movie' && f.dur) params['with_runtime.lte'] = f.dur;
@@ -1887,6 +1898,8 @@ async function montaCartas(f) {
 async function abreNoite() {
   clearInterval(noiteTimer);
   abre('<div class="box"><h3>Noite de filme</h3><p>Carregando…</p></div>');
+  // A ficha aberta daqui ganha o ‹ que volta para a noite.
+  telaAtual = { noite: true };
   await buscaNoite();
   desenhaNoite();
   noiteTimer = setInterval(async () => {
@@ -1913,8 +1926,31 @@ function desenhaNoite() {
   if (falta.length) return desenhaVotoNoite(e, falta[0], e.noite.cards.length - falta.length);
   if (noiteTodosFeitos(e)) return semMatchNoite(e);
   abre(`<div class="box" id="noiteTela"><h3>Pronto! 🍿</h3><p>Agora é esperar os outros terminarem. Se todo mundo curtir o mesmo, ele aparece aqui e na TV.</p>${placarNoite(e)}
-    <div class="lin"><button id="nFechar">Fechar</button></div></div>`);
+    <p class="dicaNoite">Não gostou de nenhum? Traga mais 20 para todo mundo votar.</p>
+    <div class="lin"><button id="nMais">Mais 20 filmes</button><button id="nFechar">Fechar</button></div></div>`);
   $('nFechar').onclick = fecha;
+  $('nMais').onclick = () => maisCartasNoite(e, $('nMais'));
+}
+
+// "Mais 20": a mesma noite ganha mais 20 cards (sem repetir), e todo mundo continua votando.
+async function maisCartasNoite(e, botao) {
+  if (botao) { botao.disabled = true; botao.textContent = 'Separando mais cards…'; }
+  const f = { quem: e.noite.quem, tipo: 'filme', genero: '', dur: 0, ...(e.noite.filtros || {}) };
+  const novas = await montaCartas({ ...f, excluir: new Set(e.noite.cards.map(c => c.k)) });
+  if (!novas.length) { toast('Não achei mais títulos com esses filtros. Que tal outra noite, com outro gênero?'); desenhaNoite(); return; }
+  try {
+    const agora = lerNoite(await B.noiteLer());
+    const base = agora && agora.noite.id === e.noite.id ? agora.noite : e.noite;
+    const ja = new Set(base.cards.map(c => c.k));
+    const noite = { ...base, cards: [...base.cards, ...novas.filter(c => !ja.has(c.k))] };
+    await B.gravarConfig('noite', JSON.stringify(noite));
+    // Se a roleta já tinha escolhido, a escolha cai: a votação continua com os cards novos.
+    if (agora?.resultado) await B.gravarConfig('noite:resultado', JSON.stringify({ noite: '' }));
+    noiteRoleta = false;
+    LS.set('pipoca.noite.vista', '');
+  } catch (err) { falhou(); }
+  await buscaNoite();
+  desenhaNoite();
 }
 
 function placarNoite(e) {
@@ -1953,12 +1989,6 @@ function desenhaComecarNoite() {
 
 function desenhaVotoNoite(e, c, feitos) {
   const x = cartaX(c);
-  abre(`<div class="box" id="noiteTela"><p class="rot">Noite de filme · ${feitos + 1} de ${e.noite.cards.length}</p>
-    <div class="cartaNoite">${capaHTML(x, 'w342')}</div>
-    <h3>${esc(c.titulo)}</h3><p>${[c.ano, c.midia === 'movie' ? 'Filme' : 'Série'].filter(Boolean).map(esc).join(' · ')}</p>
-    <div class="lin votoNoite"><button id="nNao" aria-label="Passo">👎 Passo</button><button class="forte" id="nSim" aria-label="Curti">👍 Curti</button></div>
-    ${placarNoite(e)}
-    <div class="lin"><button id="nFicha">Ver a ficha</button><button id="nFechar">Depois</button></div></div>`);
   const vota = v => {
     noiteMeus[c.k] = v;
     clearTimeout(noiteGravar);
@@ -1967,20 +1997,61 @@ function desenhaVotoNoite(e, c, feitos) {
     e.votos[eu] = { ...noiteMeus };
     desenhaNoite();
   };
+  // Marcou como "Já vi" (ou "Sem interesse") na ficha: conta como "Passo" e vai para o próximo.
+  const meu = minha(x);
+  if (meu && (meu.status === 'visto' || meu.status === 'fora') && noiteMeus[c.k] == null) {
+    toast(`${c.titulo}: ${meu.status === 'visto' ? 'você já viu' : 'sem interesse'}, foi para o próximo.`);
+    vota(0);
+    return;
+  }
+  abre(`<div class="box" id="noiteTela"><p class="rot">Noite de filme · ${feitos + 1} de ${e.noite.cards.length}</p>
+    <button class="cartaNoite" id="nCapa" aria-label="Abrir a ficha de ${esc(c.titulo)}">${capaHTML(x, 'w342')}</button>
+    <p class="dicaNoite">Arraste para a direita se curtiu, para a esquerda se passa. Toque para ver a ficha.</p>
+    <h3>${esc(c.titulo)}</h3><p>${[c.ano, c.midia === 'movie' ? 'Filme' : 'Série'].filter(Boolean).map(esc).join(' · ')}</p>
+    <div class="lin votoNoite"><button id="nNao" aria-label="Passo">👎 Passo</button><button class="forte" id="nSim" aria-label="Curti">👍 Curti</button></div>
+    ${placarNoite(e)}
+    <div class="lin"><button id="nFicha">Ver a ficha</button><button id="nFechar">Depois</button></div></div>`);
   $('nSim').onclick = () => vota(1);
   $('nNao').onclick = () => vota(0);
   $('nFicha').onclick = () => abreFicha(x);
+  // O cartaz: arrastar vota (direita curte, esquerda passa), como no Descobrir; tocar abre a ficha.
+  const capa = $('nCapa');
+  let ini = null, dx = 0, arrastou = false;
+  capa.addEventListener('pointerdown', ev => { ini = ev.clientX; dx = 0; arrastou = false; capa.setPointerCapture?.(ev.pointerId); capa.style.transition = 'none'; });
+  capa.addEventListener('pointermove', ev => {
+    if (ini == null) return;
+    dx = ev.clientX - ini;
+    if (Math.abs(dx) > 8) arrastou = true;
+    capa.style.transform = `translateX(${dx}px) rotate(${dx / 18}deg)`;
+    capa.style.boxShadow = dx > 40 ? '0 0 0 4px var(--ok, #3ccf8e)' : dx < -40 ? '0 0 0 4px var(--quero)' : '';
+  });
+  const solta = () => {
+    if (ini == null) return;
+    ini = null;
+    capa.style.transition = 'transform .25s ease';
+    if (dx > 90 || dx < -90) {
+      capa.style.transform = `translateX(${dx > 0 ? 600 : -600}px) rotate(${dx > 0 ? 25 : -25}deg)`;
+      setTimeout(() => vota(dx > 0 ? 1 : 0), 180);
+    } else { capa.style.transform = ''; capa.style.boxShadow = ''; }
+  };
+  capa.addEventListener('pointerup', solta);
+  capa.addEventListener('pointercancel', solta);
+  capa.onclick = () => { if (!arrastou) abreFicha(x); };
   $('nFechar').onclick = fecha;
 }
 
 function desenhaFilmeDaNoite(e, c) {
   const x = cartaX(c), match = !!noiteMatch(e);
+  // Já viu o filme da noite: o aviso some.
+  LS.set('pipoca.noite.vista', e.noite.id);
+  desenhaPilulaNoite();
   abre(`<div class="box" id="noiteTela"><p class="rot">${match ? 'Deu match! Todo mundo curtiu.' : 'A roleta escolheu entre os mais curtidos.'}</p>
     <h3>🍿 Filme da noite</h3><div class="cartaNoite">${capaHTML(x, 'w342')}</div><h3>${esc(c.titulo)}</h3>
     <div class="avs" style="justify-content:center;margin:8px 0 14px">${e.noite.quem.map(av).join('')}</div>
     <p>Já está aparecendo na TV, no Pipoca.</p>
-    <div class="lin"><button class="forte" id="nFicha">Ver a ficha</button><button id="nNova">Outra noite</button><button id="nFechar">Fechar</button></div></div>`);
+    <div class="lin"><button class="forte" id="nFicha">Ver a ficha</button>${match ? '' : '<button id="nMais">Mais 20 filmes</button>'}<button id="nNova">Outra noite</button><button id="nFechar">Fechar</button></div></div>`);
   $('nFicha').onclick = () => abreFicha(x);
+  if ($('nMais')) $('nMais').onclick = () => maisCartasNoite(e, $('nMais'));
   $('nFechar').onclick = fecha;
   $('nNova').onclick = async () => { try { await B.gravarConfig('noite:fim', e.noite.id); } catch (err) {} noiteEstado = null; noiteMeus = {}; desenhaNoite(); };
 }
@@ -1990,9 +2061,10 @@ async function semMatchNoite(e) {
   const curtidas = c => e.noite.quem.filter(pid => e.votos[pid]?.[c.k] === 1).length;
   const max = Math.max(0, ...e.noite.cards.map(curtidas));
   if (!max) {
-    abre(`<div class="box" id="noiteTela"><h3>Ninguém curtiu nada 😅</h3><p>Que tal outra noite, com outro gênero?</p>
-      <div class="lin"><button class="forte" id="nNova">Outra noite</button><button id="nFechar">Fechar</button></div></div>`);
+    abre(`<div class="box" id="noiteTela"><h3>Ninguém curtiu nada 😅</h3><p>Dá para trazer mais 20 para todo mundo votar, ou começar outra noite com outro gênero.</p>
+      <div class="lin"><button class="forte" id="nMais">Mais 20 filmes</button><button id="nNova">Outra noite</button><button id="nFechar">Fechar</button></div></div>`);
     $('nFechar').onclick = fecha;
+    $('nMais').onclick = () => maisCartasNoite(e, $('nMais'));
     $('nNova').onclick = async () => { try { await B.gravarConfig('noite:fim', e.noite.id); } catch (err) {} noiteEstado = null; noiteMeus = {}; desenhaNoite(); };
     return;
   }
@@ -2180,7 +2252,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612281254';
+const VERSAO = '202612281900';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;

@@ -6,7 +6,7 @@
 <title>Pipoca</title>
 <meta name="description" content="Sugestões de filmes, séries, animações, animes e documentários para a casa: arraste para a direita o que quer ver, para a esquerda o que já viu.">
 <meta name="theme-color" content="#17080d">
-<script src="tema.js?v=202612281254"></script>
+<script src="tema.js?v=202612281900"></script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -381,7 +381,10 @@ svg.mk{width:18px;height:18px}
 .placar{display:flex;justify-content:center;gap:18px;margin:14px 0}
 .placar div{display:flex;flex-direction:column;align-items:center;gap:4px}
 .placar b{font-size:14px}.placar span{color:var(--mut);font-size:13px;font-variant-numeric:tabular-nums}
-.pilulaNoite{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom,0px));translate:-50% 0;z-index:15;padding:12px 20px;border-radius:99px;background:var(--quero);color:var(--sobre,#fff);font-weight:800;font-size:16px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+button.cartaNoite{display:block;margin-left:auto;margin-right:auto;padding:0;border:0;background:none;cursor:grab;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+button.cartaNoite img{pointer-events:none;-webkit-user-drag:none}
+.dicaNoite{margin:6px 0 0;text-align:center;color:var(--mut);font-size:12px}
+.pilulaNoite{position:fixed;right:max(14px,env(safe-area-inset-right,0px));top:calc(66px + env(safe-area-inset-top,0px));z-index:15;padding:6px 12px;border-radius:99px;background:color-mix(in srgb,var(--quero) 85%,transparent);color:var(--sobre,#fff);font-weight:700;font-size:13px;box-shadow:0 4px 14px rgba(0,0,0,.35)}
 .ganhou{display:flex;gap:12px;align-items:center;text-align:left;margin:6px 0 12px;padding:10px;border-radius:14px;background:var(--bg)}
 .ganhou .th{width:64px;height:96px}
 .toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom,0px));translate:-50% 0;max-width:calc(100% - 32px);padding:12px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font-weight:600;z-index:20;box-shadow:0 8px 24px rgba(0,0,0,.4)}
@@ -391,7 +394,7 @@ svg.mk{width:18px;height:18px}
 
 <script src="config.js"></script>
 <script src="vendor/supabase.js"></script>
-<script src="app.js?v=202612281254"></script>
+<script src="app.js?v=202612281900"></script>
 <style>
 /* Tela grande e deitada (Tesla, computador, TV): o Pipoca ocupa a tela toda, como na Apple TV.
    As seções vão para uma coluna à esquerda e tudo cresce. */
