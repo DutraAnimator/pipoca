@@ -1,0 +1,250 @@
+// Perguntar ao Pipoca no meio do filme (o mesmo do player da TV): com o vídeo pausado, quem está
+// no elenco (foto e personagem) e um campo para perguntar ao assistente sobre o que está passando
+// ("essa atriz é a mesma de Duna?"). Tocar numa pessoa do elenco já pergunta onde mais ela apareceu.
+// Usa o banco da casa (a mesma sessão do Pipoca, que está no mesmo endereço) para a chave do
+// Gemini, a chave do TMDB e a memória do assistente.
+
+const ICO_IA = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 2.5l1.9 5.6 5.6 1.9-5.6 1.9L10 17.5l-1.9-5.6L2.5 10l5.6-1.9z"/><path d="M18.5 13.5l1 2.9 2.9 1-2.9 1-1 2.9-1-2.9-2.9-1 2.9-1z"/></svg>';
+const MODELOS = [['gemini-3.5-flash', 'low', true], ['gemini-3.5-flash', 'low', false], ['gemini-3.5-flash', null, false],
+  ['gemini-3.5-flash-lite', null, false], ['gemini-flash-lite-latest', null, false], ['gemini-3.1-flash-lite', null, false]];
+
+const lista = (txt) => { try { const v = JSON.parse(txt || '[]'); return Array.isArray(v) ? v : []; } catch (_) { return []; } };
+const hojeISO = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
+
+function script(src) {
+  return new Promise((ok, erro) => {
+    const s = document.createElement('script');
+    s.src = src;
+    s.onload = ok;
+    s.onerror = erro;
+    document.head.appendChild(s);
+  });
+}
+
+// O banco da casa: a chave do Gemini, a do TMDB e o que o assistente já sabe da casa.
+let casaPronta = null;
+function casa() {
+  if (!casaPronta) {
+    casaPronta = (async () => {
+      if (!window.PIPOCA_CONFIG) await script('../config.js');
+      if (!window.supabase) await script('../vendor/supabase.js');
+      const CFG = window.PIPOCA_CONFIG;
+      const sb = window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseKey, { auth: { persistSession: true, autoRefreshToken: true } });
+      const { data, error } = await sb.from('config').select('chave,valor').in('chave', ['gemini_key', 'tmdb_token', 'ia:memoria']);
+      if (error) throw error;
+      const c = Object.fromEntries((data || []).map((r) => [r.chave, r.valor]));
+      return { sb, chave: c.gemini_key || null, token: c.tmdb_token || null, memoria: lista(c['ia:memoria']) };
+    })();
+    casaPronta.catch(() => { casaPronta = null; });
+  }
+  return casaPronta;
+}
+
+async function tmdb(token, path, params = {}) {
+  const q = new URLSearchParams({ language: 'pt-BR', ...params });
+  const h = { accept: 'application/json' };
+  if (token.length > 40) h.Authorization = 'Bearer ' + token; else q.set('api_key', token);
+  const r = await fetch('https://api.themoviedb.org/3' + path + '?' + q, { headers: h });
+  if (!r.ok) throw new Error('TMDB ' + r.status);
+  return r.json();
+}
+
+// O id do TMDB do que está passando (o player recebe tt… ou tmdb:…).
+async function idTMDB(token, id, serie) {
+  const m = /^tmdb:(\d+)$/.exec(id);
+  if (m) return Number(m[1]);
+  const j = await tmdb(token, '/find/' + id, { external_source: 'imdb_id' });
+  return (serie ? j.tv_results : j.movie_results)?.[0]?.id || (j.movie_results?.[0] || j.tv_results?.[0])?.id || null;
+}
+
+const elencos = new Map();
+async function elenco(c, ctx) {
+  const k = `${ctx.id}:${ctx.temporada}:${ctx.episodio}`;
+  if (elencos.has(k)) return elencos.get(k);
+  const serie = ctx.tipo === 'series';
+  const t = await idTMDB(c.token, ctx.id, serie);
+  if (!t) return [];
+  let gente = [];
+  if (serie) {
+    if (ctx.temporada != null && ctx.episodio != null) {
+      const j = await tmdb(c.token, `/tv/${t}/season/${ctx.temporada}/episode/${ctx.episodio}/credits`).catch(() => null);
+      gente = [...(j?.cast || []), ...(j?.guest_stars || [])];
+    }
+    if (!gente.length) gente = (await tmdb(c.token, `/tv/${t}/aggregate_credits`).catch(() => null))?.cast || [];
+  } else {
+    gente = (await tmdb(c.token, `/movie/${t}/credits`).catch(() => null))?.cast || [];
+  }
+  const vistos = new Set();
+  const lista16 = gente.filter((p) => p?.name && !vistos.has(p.name) && vistos.add(p.name)).slice(0, 16).map((p) => ({
+    nome: p.name,
+    papel: p.character || p.roles?.[0]?.character || '',
+    foto: p.profile_path ? 'https://image.tmdb.org/t/p/w185' + p.profile_path : ''
+  }));
+  elencos.set(k, lista16);
+  return lista16;
+}
+
+async function gemini(chave, sistema, mensagem) {
+  for (const [modelo, pensar, pesquisar] of MODELOS) {
+    const config = { maxOutputTokens: 3000 };
+    if (!pesquisar) config.responseMimeType = 'application/json';
+    if (pensar) config.thinkingConfig = { thinkingLevel: pensar };
+    const corpo = { system_instruction: { parts: [{ text: sistema }] }, contents: [{ role: 'user', parts: [{ text: mensagem }] }], generationConfig: config };
+    if (pesquisar) corpo.tools = [{ google_search: {} }];
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), pesquisar ? 40000 : 30000);
+    let r;
+    try {
+      r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': chave }, body: JSON.stringify(corpo), signal: ctl.signal
+      });
+    } catch (_) { clearTimeout(t); return null; }
+    clearTimeout(t);
+    if (r.status === 401) return null;
+    if (!r.ok) continue;
+    const j = await r.json().catch(() => null);
+    return (j?.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('');
+  }
+  return null;
+}
+
+async function mudarMemoria(c, lembrar, esquecer) {
+  const tirar = new Set(esquecer.map((t) => String(t).toLowerCase()));
+  let nova = c.memoria.filter((t) => !tirar.has(t.toLowerCase()));
+  for (const n of lembrar) {
+    const limpa = String(n || '').trim();
+    if (limpa && !nova.some((t) => t.toLowerCase() === limpa.toLowerCase())) nova.push(limpa);
+  }
+  nova = nova.slice(-40);
+  if (JSON.stringify(nova) === JSON.stringify(c.memoria)) return;
+  const { error } = await c.sb.from('config').upsert({ chave: 'ia:memoria', valor: JSON.stringify(nova) }, { onConflict: 'chave' });
+  if (!error) c.memoria = nova;
+}
+
+let anterior = null;
+async function perguntar(c, ctx, pergunta, gente) {
+  let onde = ctx.nome || 'o título';
+  if (ctx.tipo === 'series' && ctx.temporada != null) onde += `, temporada ${ctx.temporada}, episódio ${ctx.episodio}`;
+  onde += `, pausado aos ${ctx.minuto} minutos`;
+  if (gente.length) onde += '. Elenco: ' + gente.map((p) => (p.papel ? `${p.nome} (${p.papel})` : p.nome)).join('; ');
+  const sistema = 'Você é o Pipoca, o assistente de filmes e séries de uma casa (eles falam português do Brasil e moram no Reino Unido). ' +
+    'A pergunta foi feita com o filme ou episódio pausado e é sobre ele ("Assistindo agora"): responda direto, em até 4 frases, ' +
+    'usando o elenco dado e pesquisando quando precisar (em que outros filmes um ator esteve, quem dublou, onde foi filmado, que música é). ' +
+    'Não conte nada do que acontece depois do minuto em que eles estão. Traga títulos só se pedirem ou se ajudarem a resposta ' +
+    '(por exemplo, os filmes daquela atriz), e só títulos que existem de verdade. Para coisas recentes, pesquise; hoje é ' + hojeISO() + '. ' +
+    'A pergunta pode vir de um ditado, que às vezes sai em inglês: se parecer um monte de palavras em inglês sem sentido, é português ' +
+    'falado e escrito como se fosse inglês; entenda pelo som. ' +
+    'Você tem uma memória da casa (as anotações abaixo). Quando contarem algo que vale para as próximas vezes (que amaram o filme, ' +
+    'que querem mais daquele diretor ou daquela atriz), anote em "lembrar" frases curtas e completas, com nomes. Se pedirem para ' +
+    'esquecer algo, ponha em "esquecer" o texto exato da anotação. Não anote o que já está nas anotações. ' +
+    'Responda somente com JSON, neste formato: {"frase": "a resposta", "titulos": [{"titulo": "título original", "ano": 2014, ' +
+    '"tipo": "filme" ou "serie", "motivo": "em até 12 palavras"}], "lembrar": [], "esquecer": []}';
+  const antes = anterior ? `Pergunta anterior: ${anterior.pergunta}\nSua resposta: ${anterior.frase}\n(Se a pergunta nova continuar essa, use isso.)\n\n` : '';
+  const mensagem = `${antes}Anotações sobre a casa: ${c.memoria.length ? c.memoria.join(' | ') : 'nenhuma ainda'}.\n` +
+    `Assistindo agora: ${onde}\n\nPergunta: ${pergunta}`;
+  const texto = await gemini(c.chave, sistema, mensagem);
+  if (!texto) return null;
+  const a = texto.indexOf('{'), b = texto.lastIndexOf('}');
+  let lido;
+  try { lido = JSON.parse(texto.slice(a, b + 1)); } catch (_) { return null; }
+  const frase = String(lido.frase || '');
+  anterior = { pergunta, frase };
+  const lembrar = Array.isArray(lido.lembrar) ? lido.lembrar : [];
+  const esquecer = Array.isArray(lido.esquecer) ? lido.esquecer : [];
+  if (lembrar.length || esquecer.length) await mudarMemoria(c, lembrar, esquecer).catch(() => {});
+  const titulos = (Array.isArray(lido.titulos) ? lido.titulos : []).slice(0, 12)
+    .map((t) => ({ titulo: String(t.titulo || ''), ano: t.ano || '', motivo: String(t.motivo || '') })).filter((t) => t.titulo);
+  return frase || titulos.length ? { frase, titulos } : null;
+}
+
+const el = (tag, cls, texto) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (texto != null) e.textContent = texto;
+  return e;
+};
+
+// O painel. ctx: { tipo, id, temporada, episodio, nome, minuto, cabecalho, secao }
+export function painelPerguntar(box, ctx) {
+  ctx.cabecalho(box, 'Perguntar');
+  const form = el('form', 'iaForm');
+  const campo = el('input');
+  campo.type = 'text';
+  campo.placeholder = 'Pergunte sobre o que está passando';
+  campo.setAttribute('enterkeyhint', 'send');
+  campo.autocomplete = 'off';
+  const botao = el('button', 'iaBotao');
+  botao.type = 'submit';
+  botao.innerHTML = ICO_IA + '<span>Perguntar</span>';
+  form.append(campo, botao);
+  box.appendChild(form);
+  const resposta = el('div', 'iaResposta');
+  box.appendChild(resposta);
+  const elencoBox = el('div', 'iaElenco');
+  box.appendChild(elencoBox);
+
+  let gente = [];
+  let ocupado = false;
+  const mostra = (html) => { resposta.innerHTML = html; };
+  const fazer = async (pergunta) => {
+    pergunta = String(pergunta || '').trim();
+    if (!pergunta || ocupado) return;
+    ocupado = true;
+    campo.blur();
+    resposta.textContent = '';
+    const pensa = el('p', 'iaPensa');
+    pensa.innerHTML = ICO_IA + '<span>Pensando…</span>';
+    resposta.appendChild(pensa);
+    try {
+      const c = await casa();
+      if (!c.chave) { mostra(''); resposta.appendChild(el('p', 'iaNada', 'Para perguntar, coloque a chave do Gemini no Pipoca, em Perfis.')); return; }
+      const r = await perguntar(c, ctx, pergunta, gente);
+      resposta.textContent = '';
+      if (!r) { resposta.appendChild(el('p', 'iaNada', 'Não consegui responder agora. Tente de novo.')); return; }
+      const f = el('p', 'iaFrase');
+      f.innerHTML = ICO_IA;
+      f.appendChild(el('span', '', r.frase));
+      resposta.appendChild(f);
+      for (const t of r.titulos) {
+        const linha = el('div', 'iaTitulo');
+        linha.appendChild(el('b', '', t.ano ? `${t.titulo} (${t.ano})` : t.titulo));
+        if (t.motivo) linha.appendChild(el('small', '', t.motivo));
+        resposta.appendChild(linha);
+      }
+    } catch (_) {
+      resposta.textContent = '';
+      resposta.appendChild(el('p', 'iaNada', 'Não consegui falar com o Pipoca. Abra o Pipoca uma vez neste aparelho e tente de novo.'));
+    } finally {
+      ocupado = false;
+    }
+  };
+  form.addEventListener('submit', (e) => { e.preventDefault(); fazer(campo.value); });
+
+  // O elenco aparece assim que chega.
+  (async () => {
+    try {
+      const c = await casa();
+      if (!c.token) return;
+      gente = await elenco(c, ctx);
+      if (!gente.length || !box.isConnected) return;
+      ctx.secao(elencoBox, 'No elenco');
+      for (const p of gente) {
+        const b = el('button', 'iaPessoa');
+        const foto = el('span', 'iaFoto');
+        if (p.foto) {
+          const im = el('img');
+          im.src = p.foto;
+          im.alt = '';
+          im.loading = 'lazy';
+          foto.appendChild(im);
+        }
+        const txt = el('span', 'txt');
+        txt.appendChild(el('b', '', p.nome));
+        if (p.papel) txt.appendChild(el('small', '', p.papel));
+        b.append(foto, txt);
+        b.addEventListener('click', () => fazer(`Onde mais a gente viu ${p.nome}? Em que filmes e séries conhecidos ${p.nome} esteve?`));
+        elencoBox.appendChild(b);
+      }
+    } catch (_) {}
+  })();
+}

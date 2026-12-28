@@ -574,6 +574,11 @@ const NO_APP = /PipocaApp/.test(navigator.userAgent);
 if (NO_APP) $('bTela').style.display = 'none';
 $('bFontes').addEventListener('click', () => abrirPainel('fontes'));
 $('bAudio').addEventListener('click', () => abrirPainel('audio'));
+// Perguntar ao Pipoca sobre o que está passando: pausa e abre o painel do assistente.
+$('bPerguntar').addEventListener('click', () => {
+  if (painelAberto !== 'perguntar') video.pause();
+  abrirPainel('perguntar');
+});
 $('bLegendas').addEventListener('click', () => abrirPainel('legendas'));
 $('bProximo').addEventListener('click', () => irParaProximo());
 video.addEventListener('click', () => {
@@ -670,6 +675,15 @@ function abrirPainel(qual, { refazer = false } = {}) {
   else if (qual === 'audio') painelAudio(box);
   else if (qual === 'legendas') painelLegendas(box);
   else if (qual === 'aparencia') painelAparencia(box);
+  else if (qual === 'perguntar') {
+    import('./pergunta.js').then((m) => {
+      if (painelAberto !== 'perguntar' || box.hidden) return;
+      m.painelPerguntar(box, {
+        tipo, id, temporada, episodio, nome: nome + (nomeEp ? ` — ${nomeEp}` : ''),
+        minuto: Math.floor((video.currentTime || 0) / 60), cabecalho, secao
+      });
+    }).catch(() => aviso('Não consegui abrir o Perguntar.'));
+  }
   if (!refazer) box.querySelector('.opcao, .par button')?.focus?.({ preventScroll: true });
   desenharLegenda(true);
   mexeu();
