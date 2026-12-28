@@ -336,6 +336,8 @@ const sinais = x => perfis.map(p => p.id).filter(q => q !== eu).map(q => [q, mk(
 
 // ---------- Notas do IMDb e do Rotten Tomatoes (pelo MDBList, com a chave da casa)
 let MDB = null, mdbParado = false;
+// Só se a chave do Gemini já está no banco da casa (a TV é que usa)
+let IA_OK = false;
 const pedidosExt = new Map();
 const fmt1 = n => (Math.round(n * 10) / 10).toFixed(1).replace('.', ',');
 function notasExt(x) {
@@ -772,6 +774,9 @@ function abrePerfis() {
     <h3 style="font-size:24px;margin-top:20px">Notas do IMDb e do Rotten Tomatoes</h3>
     ${MDB ? '<p>Ligado. As etiquetas aparecem nos cartazes e na ficha.</p>' : `<p>Cole a chave do MDBList (mdblist.com, Preferences, API Access). Basta uma vez para a casa toda.</p>
     <div class="perf"><input id="chaveMdb" type="password" autocomplete="off" spellcheck="false" aria-label="Chave do MDBList" placeholder="Chave do MDBList"><button id="salvaMdb">Salvar</button></div><p class="erro" id="erroMdb" role="status"></p>`}
+    <h3 style="font-size:24px;margin-top:20px">Pedir ao Gemini (na TV)</h3>
+    ${IA_OK ? '<p>Ligado. Na busca da TV, dite um pedido, tipo “um suspense curto que a Carol ainda não viu”.</p>' : `<p>Cole uma chave da API do Gemini (aistudio.google.com, API Keys). Basta uma vez para a casa toda.</p>
+    <div class="perf"><input id="chaveIA" type="password" autocomplete="off" spellcheck="false" aria-label="Chave da API do Gemini" placeholder="Chave da API do Gemini"><button id="salvaIA">Salvar</button></div><p class="erro" id="erroIA" role="status"></p>`}
     <h3 style="font-size:24px;margin-top:20px">Tema</h3><p>A cor de destaque deste aparelho. O fundo e os textos acompanham.</p>
     <div class="temas">${(window.PipocaTema ? PipocaTema.lista : []).map(t => `<button class="tema" data-tema="${t.id}" aria-pressed="${PipocaTema.atual() === t.id}"><span style="background:${t.quero}"></span>${t.nome}</button>`).join('')}</div>
     <div class="lin" style="margin-top:16px"><button id="bImdb">Importar do IMDb</button>${DEMO ? '' : '<button id="bSair">Sair da conta da casa</button>'}<button class="forte" id="okPerf">Pronto</button></div></div>`);
@@ -780,6 +785,18 @@ function abrePerfis() {
     PipocaTema.escolher(b.dataset.tema);
     $('sheet').querySelectorAll('[data-tema]').forEach(x => x.setAttribute('aria-pressed', x === b));
   });
+  const sc = $('salvaIA');
+  if (sc) sc.onclick = async () => {
+    const v = $('chaveIA').value.trim(); if (!v) return;
+    $('erroIA').textContent = 'Testando…';
+    try {
+      // Só pergunta quais modelos a chave enxerga: não gasta nada
+      const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1', { headers: { 'x-goog-api-key': v } });
+      if (!r.ok) { $('erroIA').textContent = r.status === 400 || r.status === 401 || r.status === 403 ? 'O Gemini não aceitou essa chave. Se ela é antiga, crie uma nova no AI Studio.' : 'Não consegui testar agora (' + r.status + ').'; return; }
+      await B.gravarConfig('gemini_key', v); IA_OK = true;
+      toast('Pedidos ao Gemini ligados na TV.'); abrePerfis();
+    } catch (e) { $('erroIA').textContent = 'Não consegui testar agora. Confira a internet.'; }
+  };
   const sm = $('salvaMdb');
   if (sm) sm.onclick = async () => {
     const v = $('chaveMdb').value.trim(); if (!v) return;
@@ -1751,6 +1768,7 @@ async function iniciar() {
     if (!(await B.sessao())) { mostra('telaEntrar'); return; }
     if (!DEMO) { TOKEN = await B.lerConfig('tmdb_token'); if (!TOKEN) { mostra('telaChave'); return; } }
     MDB = DEMO ? 'demo' : await B.lerConfig('mdblist_key').catch(() => null);
+    IA_OK = !DEMO && !!(await B.lerConfig('gemini_key').catch(() => null));
     perfis = await B.perfis();
     proximos = await B.proximos().catch(() => ({}));
     rever = await B.rever().catch(() => ({}));
