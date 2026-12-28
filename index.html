@@ -6,7 +6,7 @@
 <title>Pipoca</title>
 <meta name="description" content="Sugestões de filmes, séries, animações, animes e documentários para a casa: arraste para a direita o que quer ver, para a esquerda o que já viu.">
 <meta name="theme-color" content="#17080d">
-<script src="tema.js?v=202612281237"></script>
+<script src="tema.js?v=202612281253"></script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -221,6 +221,12 @@ svg.mk{width:18px;height:18px}
 .iapensa .icoia{color:var(--quero);width:20px;height:20px;animation:iapulsa 1.1s ease-in-out infinite}
 @keyframes iapulsa{50%{opacity:.35;transform:scale(.85)}}
 .fia{display:flex;gap:6px;align-items:center}.fia .icoia{color:var(--quero)}
+/* País na busca: um seletor com cara de chip */
+.chip.pais{position:relative;display:inline-flex;align-items:center;gap:6px;padding-right:26px}
+.chip.pais select{appearance:none;-webkit-appearance:none;background:transparent;border:0;color:inherit;font:inherit;padding:0;margin:0;cursor:pointer;outline:none}
+.chip.pais select option{color:#000}
+.chip.pais::after{content:'▾';position:absolute;right:11px;pointer-events:none;font-size:12px}
+.chip.pais .bandeira{border-radius:2px;flex:none}
 .chipsFicha{display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap;margin:10px 0 0}
 .fichaIA{margin:12px 0 0}.fichaIA[hidden]{display:none}
 #fIAf{display:flex;gap:8px;margin-bottom:8px}
@@ -385,7 +391,7 @@ svg.mk{width:18px;height:18px}
 
 <script src="config.js"></script>
 <script src="vendor/supabase.js"></script>
-<script src="app.js?v=202612281237"></script>
+<script src="app.js?v=202612281253"></script>
 <style>
 /* Tela grande e deitada (Tesla, computador, TV): o Pipoca ocupa a tela toda, como na Apple TV.
    As seções vão para uma coluna à esquerda e tudo cresce. */

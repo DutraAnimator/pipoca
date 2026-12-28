@@ -28,6 +28,11 @@ const GENEROS = [
 ];
 const GENERO = Object.fromEntries(GENEROS.map(([k, , movie, tv]) => [k, { movie, tv }]));
 const FILTROS = [['tudo', 'Tudo'], ['filme', 'Filmes'], ['serie', 'Séries'], ['animacao', 'Animação'], ['anime', 'Anime'], ['doc', 'Documentários']];
+// País de origem na busca: os mais vistos primeiro, depois os outros por ordem alfabética.
+const PAISES = [['', 'Todos os países'], ['US', 'Estados Unidos'], ['BR', 'Brasil'], ['GB', 'Reino Unido'], ['KR', 'Coreia do Sul'],
+  ['JP', 'Japão'], ['FR', 'França'], ['ES', 'Espanha'], ['AR', 'Argentina'], ['MX', 'México'], ['IT', 'Itália'], ['DE', 'Alemanha'],
+  ['AU', 'Austrália'], ['CA', 'Canadá'], ['CL', 'Chile'], ['CN', 'China'], ['CO', 'Colômbia'], ['DK', 'Dinamarca'], ['IN', 'Índia'],
+  ['IE', 'Irlanda'], ['NO', 'Noruega'], ['NZ', 'Nova Zelândia'], ['PT', 'Portugal'], ['SE', 'Suécia'], ['TH', 'Tailândia'], ['TR', 'Turquia']];
 
 // De onde vêm as sugestões de cada filtro (o app alterna entre elas)
 const DISC = (m, extra) => ({ path: '/discover/' + m, midia: m, params: { sort_by: 'popularity.desc', 'vote_count.gte': m === 'movie' ? 100 : 50, include_adult: false, ...extra } });
@@ -216,11 +221,15 @@ const passaGenero = x => { const G = genero && GENERO[genero]; if (!G) return tr
 const passa = x => (PRED[filtro] || PRED.tudo)(x) && passaGenero(x);
 // Fontes do filtro de tipo; com um gênero escolhido, só as buscas do TMDB que aceitam esse gênero
 function fontesDoFiltro() { return fontesPara(filtro, genero); }
-function fontesPara(tipoF, gen) {
-  const base = FONTES[tipoF] || FONTES.tudo, G = gen && GENERO[gen];
-  if (!G) return base;
-  return base.filter(f => f.path.startsWith('/discover/') && G[f.midia])
+function fontesPara(tipoF, gen, pais = '') {
+  let base = FONTES[tipoF] || FONTES.tudo;
+  const G = gen && GENERO[gen];
+  if (G) base = base.filter(f => f.path.startsWith('/discover/') && G[f.midia])
     .map(f => ({ ...f, params: { ...f.params, with_genres: [f.params.with_genres, G[f.midia]].filter(Boolean).join(',') } }));
+  // País: só as listas do "discover" filtram por país de origem (com menos votos, para os países menores).
+  if (pais) base = base.filter(f => f.path.startsWith('/discover/'))
+    .map(f => ({ ...f, params: { ...f.params, with_origin_country: pais, 'vote_count.gte': f.midia === 'movie' ? 25 : 10 } }));
+  return base;
 }
 const grupo = () => [eu, ...junto.filter(id => id !== eu && perfis.some(p => p.id === id))];
 const mk = (pid, x) => marc.get(pid + '|' + x.midia + '|' + x.id);
@@ -953,20 +962,21 @@ const linhaBusca = x => {
     ${r ? `<span class="add" aria-pressed="true">${esc(estadoMeu(r))}</span>` : `<button class="add" data-q="${esc(chave(x))}">+ Quero ver</button>`}</div>`;
 };
 // Explorar no Buscar, sem digitar: os mesmos tipos e gêneros da aba dos cartões
-let bxTipo = 'tudo', bxGen = '', bxRes = null, bxVez = 0;
+let bxTipo = 'tudo', bxGen = '', bxPais = '', bxRes = null, bxVez = 0;
 function desenhaExplorar() {
   const el = $('explorar'); if (!el) return;
-  const ativo = bxTipo !== 'tudo' || bxGen;
-  el.innerHTML = `<div class="chips">${FILTROS.map(([k, t]) => `<button class="chip" data-bxt="${k}" aria-pressed="${bxTipo === k}">${t}</button>`).join('')}</div>
+  const ativo = bxTipo !== 'tudo' || bxGen || bxPais;
+  const bandeira = bxPais ? `<img class="bandeira" src="bandeiras/${bxPais.toLowerCase()}.svg" width="20" height="15" alt="">` : '<span aria-hidden="true">🌎</span>';
+  el.innerHTML = `<div class="chips">${FILTROS.map(([k, t]) => `<button class="chip" data-bxt="${k}" aria-pressed="${bxTipo === k}">${t}</button>`).join('')}<label class="chip pais" aria-pressed="${!!bxPais}">${bandeira}<select id="bxPais" aria-label="País de origem">${PAISES.map(([c, n], i) => `${i === 4 ? '<option disabled>──────────</option>' : ''}<option value="${c}"${c === bxPais ? ' selected' : ''}>${n}</option>`).join('')}</select></label></div>
     <div class="chips">${GENEROS.map(([k, t]) => `<button class="chip" data-bxg="${k}" aria-pressed="${bxGen === k}">${t}</button>`).join('')}</div>
-    ${!ativo ? '' : bxRes === null ? '<p class="nada">Carregando…</p>' : !bxRes.length ? '<p class="nada">Não achei títulos com esse tipo e gênero. Tente outro.</p>'
+    ${!ativo ? '' : bxRes === null ? '<p class="nada">Carregando…</p>' : !bxRes.length ? `<p class="nada">Não achei títulos com esse tipo${bxPais ? ', gênero e país' : ' e gênero'}. Tente outro.</p>`
       : `<div class="grade">${bxRes.map((x, n) => `<button class="pc" data-bx="${n}"><span class="th">${capaHTML(x, 'w185')}</span><b>${esc(x.titulo)}</b><small>${[x.ano, tipo(x)].filter(Boolean).map(esc).join(' · ')}</small></button>`).join('')}</div>`}`;
 }
 async function explora() {
   const vez = ++bxVez;
-  if (bxTipo === 'tudo' && !bxGen) { bxRes = null; desenhaBusca(); return; }
+  if (bxTipo === 'tudo' && !bxGen && !bxPais) { bxRes = null; desenhaBusca(); return; }
   bxRes = null; desenhaBusca();
-  const fontes = fontesPara(bxTipo, bxGen).filter(f => f.path.startsWith('/discover/') || !bxGen);
+  const fontes = fontesPara(bxTipo, bxGen, bxPais).filter(f => f.path.startsWith('/discover/') || !bxGen);
   const achados = [], ja = new Set(), G = bxGen && GENERO[bxGen];
   const ok = x => x && x.titulo && (x.poster || DEMO) && (PRED[bxTipo] || PRED.tudo)(x) && (!G || (G[x.midia] && x.generos.includes(Number(G[x.midia]))));
   for (const pag of [1, 2]) {
@@ -993,7 +1003,7 @@ function desenhaBusca() {
   else if (buscaEstado === 'erro') res.innerHTML = '<p class="nada">Não consegui buscar agora. Confira a internet.</p>';
   else if (buscaRes && !buscaRes.length) res.innerHTML = `<p class="nada">Não achei nada com “${esc(buscaTexto)}”. Tente o nome em inglês ou o original.</p>`;
   else if (buscaRes) res.innerHTML = buscaPessoas.map(linhaPessoa).join('') + buscaRes.map(linhaBusca).join('');
-  const explorando = bxTipo !== 'tudo' || !!bxGen;
+  const explorando = bxTipo !== 'tudo' || !!bxGen || !!bxPais;
   pv.hidden = procurando || explorando;
   if (!procurando && !explorando) desenhaParaVoce();
 }
@@ -1003,6 +1013,9 @@ $('explorar').addEventListener('click', e => {
   if (t) { bxTipo = t.dataset.bxt; explora(); }
   else if (g) { bxGen = g.dataset.bxg === bxGen ? '' : g.dataset.bxg; explora(); }
   else if (c && bxRes && bxRes[+c.dataset.bx]) abreFicha({ ...bxRes[+c.dataset.bx] });
+});
+$('explorar').addEventListener('change', e => {
+  if (e.target.id === 'bxPais') { bxPais = e.target.value; explora(); }
 });
 $('resBusca').addEventListener('click', e => {
   const pb = e.target.closest('[data-pb]');
@@ -2166,7 +2179,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612281237';
+const VERSAO = '202612281253';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;
