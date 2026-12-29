@@ -1308,7 +1308,7 @@ function contextoIA() {
   let ultimo = null;
   const ult = Object.entries(assistidoEm).sort((a, b) => (a[1] < b[1] ? 1 : -1))[0];
   if (ult && nomeDe(ult[0])) ultimo = `${nomeDe(ult[0])} (em ${String(ult[1]).slice(0, 10)}, com ${(assistidos[ult[0]] || []).map(nome).join(', ')})`;
-  const vendoAgora = (nuvioNuvem || continuarCopia() || []).slice(0, 8);
+  const vendoAgora = (nuvioNuvem || continuarCopia() || []).slice(0, 30);
   const vendo = vendoAgora.map((c, i) => `[${i}] ${c.nome}${c.ep ? ' (' + c.ep + ')' : ''}`);
   const contexto = `Quem vai assistir: ${grupo().map(nome).join(', ')}.\n` +
     `Anotações sobre a casa: ${iaMemoria.length ? iaMemoria.join(' | ') : 'nenhuma ainda'}.\n` +
@@ -1353,7 +1353,8 @@ async function perguntarIA(pedido, interno = false, ficha = null, conversa = fal
     `numa série, também "temporada" e "episodio". Para mostrar na TV as capas da resposta, use {"tipo": "mostrar", "onde": "tv"}. Para marcar como já visto, com a nota de 1 a 5 se disserem ` +
     `("já vi esses, dá 5 pra todos"), use {"tipo": "visto", "item": 0, "nota": 5, "quem": ["Dutra"]} (um por título; sem ` +
     `"nota" fica sem nota) e, para "não tenho interesse", {"tipo": "fora", "item": 0}. O título da ação precisa estar em ` +
-    `"titulos". Para continuar algo que estavam vendo ("continua o filme francês ` +
+    `"titulos". Uma série que não está na lista "Vendo agora" ("continua Breaking Bad"): use "tocar" com ela, que o ` +
+    `Pipoca sabe o episódio onde pararam. Para continuar algo que estavam vendo ("continua o filme francês ` +
     `que eu via com a Carol"), use {"tipo": "continuar", "vendo": 0} com o número da lista "Vendo agora". ` +
     `Responda somente com JSON, neste formato: ` +
     `{"texto": "a sua resposta, em texto livre, do tamanho que a pergunta pedir (pode ter quebras de linha)", ` +
@@ -1440,7 +1441,7 @@ async function acharCena(x, imdb, t, e, cena, minuto) {
     const mmss = v => `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, '0')}`;
     const texto = falas.map(f => `[${mmss(f.ini)}] ${f.texto.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ')}`).join('\n').slice(0, 200000);
     const resp = await geminiTexto('Você acha cenas de filmes e séries pela legenda. Responda somente com JSON: ' +
-      '{"fala": "a primeira fala da cena, copiada exatamente da legenda", "tempo": "m:ss dessa fala", "antes": 0, "segundos": 0}. ' +
+      '{"fala": "a primeira fala da cena, copiada exatamente da legenda", "tempo": "m:ss dessa fala", "antes": 0, "segundos": 0, "certeza": "alta, media ou baixa"}. ' +
       '"antes" é quantos segundos a cena começa antes dessa fala (0 se começa nela); "segundos" é o começo da cena.',
       `${x.titulo}${x.ano ? ' (' + x.ano + ')' : ''}${t && e ? `, temporada ${t}, episódio ${e}` : ''}. Cena pedida: ${cena}.` +
       (minuto ? ` Pela memória, ela é por volta do minuto ${minuto} (pode estar errado: confie na legenda).` : '') +
@@ -1462,7 +1463,9 @@ async function acharCena(x, imdb, t, e, cena, minuto) {
       }
     }
     if (seg == null) seg = Number(j.segundos);
-    return Number.isFinite(seg) && seg > 0 ? Math.max(0, seg - 8) : estimativa;
+    // Sem certeza (cena sem fala, por exemplo): começa um pouco antes; cair antes é melhor que depois.
+    const folga = String(j.certeza || '').toLowerCase().startsWith('alta') ? 8 : 40;
+    return Number.isFinite(seg) && seg > 0 ? Math.max(0, seg - folga) : estimativa;
   } catch (err) { return estimativa; }
 }
 // Dar play (aqui ou na TV), numa cena quando pediram uma.
@@ -2936,7 +2939,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612291627';
+const VERSAO = '202612291628';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;
