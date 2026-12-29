@@ -94,44 +94,65 @@ async function modelosIA(chave) {
   } catch (_) {}
   const versao = (n) => Number((/^gemini-(\d+(?:\.\d+)?)/.exec(n) || [])[1]) || 0;
   const estaveis = nomes.filter((n) => /^gemini-\d+(\.\d+)?-flash(-lite)?$/.test(n)).sort((a, b) => versao(b) - versao(a));
-  const cheios = estaveis.filter((n) => !n.endsWith('-lite'));
-  const leves = estaveis.filter((n) => n.endsWith('-lite'));
+  const cheios = estaveis.filter((n) => !n.endsWith('-lite')), leves = estaveis.filter((n) => n.endsWith('-lite'));
   const principal = cheios[0] || 'gemini-flash-latest';
-  const lista = [[principal, 'low', true], [principal, 'low', false], [principal, null, false]];
-  for (const m of ['gemini-flash-latest', cheios[1], leves[0], 'gemini-flash-lite-latest']) {
+  // Primeiro a Flash mais nova (com pesquisa no Google e sem); depois modelos diferentes, para o caso de
+  // aquela estar sobrecarregada: a Lite mais nova, a Flash anterior e os apelidos "latest".
+  const lista = [[principal, 'low', true], [principal, 'low', false]];
+  for (const m of [leves[0], cheios[1], 'gemini-flash-latest', 'gemini-flash-lite-latest', leves[1], cheios[2]])
     if (m && !lista.some((l) => l[0] === m)) lista.push([m, null, false]);
-  }
   if (nomes.length) modelos = lista;
   return lista;
 }
 
 async function gemini(chave, sistema, mensagem) {
   erro = 'modelo';
-  for (const [modelo, pensar, pesquisar] of await modelosIA(chave)) {
-    const config = { maxOutputTokens: 3000 };
-    if (!pesquisar) config.responseMimeType = 'application/json';
-    if (pensar) config.thinkingConfig = { thinkingLevel: pensar };
-    const corpo = { system_instruction: { parts: [{ text: sistema }] }, contents: [{ role: 'user', parts: [{ text: mensagem }] }], generationConfig: config };
-    if (pesquisar) corpo.tools = [{ google_search: {} }];
-    const ctl = new AbortController();
-    const t = setTimeout(() => ctl.abort(), pesquisar ? 40000 : 30000);
-    let r;
-    try {
-      r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': chave }, body: JSON.stringify(corpo), signal: ctl.signal
-      });
-    } catch (_) { clearTimeout(t); erro = 'rede'; continue; }
-    clearTimeout(t);
-    if (!r.ok) {
-      const msg = (await r.json().catch(() => null))?.error?.message || '';
-      if (r.status === 401 || /API key/i.test(msg) || (r.status === 403 && !pesquisar)) { erro = 'chave'; return null; }
-      erro = r.status === 429 ? 'cota' : 'modelo:' + r.status;
-      continue;
+  const fim = Date.now() + 70000;
+  const caidos = new Set();
+  const espera = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Duas voltas: se todos estiverem sobrecarregados (503), espera um pouco e tenta de novo uma vez.
+  for (let volta = 0; volta < 2; volta++) {
+    if (volta) {
+      if (erro !== 'ocupado' || Date.now() > fim - 15000) break;
+      caidos.clear();
+      await espera(2500);
     }
-    const j = await r.json().catch(() => null);
-    const texto = (j?.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('');
-    if (texto.includes('{')) { erro = ''; return texto; }
-    erro = 'formato';
+    for (const [modelo, pensar, pesquisar] of await modelosIA(chave)) {
+      if (volta && pesquisar) continue;
+      if (caidos.has(modelo) || Date.now() > fim) continue;
+      const config = { maxOutputTokens: 3000 };
+      if (!pesquisar) config.responseMimeType = 'application/json';
+      if (pensar) config.thinkingConfig = { thinkingLevel: pensar };
+      const corpo = { system_instruction: { parts: [{ text: sistema }] }, contents: [{ role: 'user', parts: [{ text: mensagem }] }], generationConfig: config };
+      if (pesquisar) corpo.tools = [{ google_search: {} }];
+      const ctl = new AbortController();
+      const t = setTimeout(() => ctl.abort(), Math.min(pesquisar ? 35000 : 25000, Math.max(5000, fim - Date.now())));
+      let r;
+      try {
+        r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': chave }, body: JSON.stringify(corpo), signal: ctl.signal
+        });
+      } catch (_) {
+        clearTimeout(t);
+        erro = ctl.signal.aborted ? 'demora' : 'rede';
+        if (!pesquisar) caidos.add(modelo);
+        continue;
+      }
+      clearTimeout(t);
+      if (!r.ok) {
+        const msg = (await r.json().catch(() => null))?.error?.message || '';
+        if (r.status === 401 || /API key/i.test(msg) || (r.status === 403 && !pesquisar)) { erro = 'chave'; return null; }
+        if (pesquisar && r.status !== 503) continue;
+        erro = r.status === 503 || r.status === 500 ? 'ocupado' : r.status === 429 ? 'cota' : 'modelo:' + r.status;
+        caidos.add(modelo);
+        if (r.status === 503 || r.status === 429) await espera(700);
+        continue;
+      }
+      const j = await r.json().catch(() => null);
+      const texto = (j?.candidates?.[0]?.content?.parts || []).filter((p) => !p.thought).map((p) => p.text || '').join('');
+      if (texto.includes('{')) { erro = ''; return texto; }
+      erro = 'formato';
+    }
   }
   return null;
 }
@@ -139,6 +160,8 @@ const ERROS = {
   chave: 'O Gemini recusou a chave. Confira a chave no Pipoca, em Perfis.',
   cota: 'A cota grátis do Gemini acabou por agora. Tente de novo daqui a pouco.',
   rede: 'Não consegui falar com o Gemini. Confira a internet e tente de novo.',
+  ocupado: 'O Gemini está sobrecarregado agora (é do lado do Google). Tente de novo daqui a um minutinho.',
+  demora: 'O Gemini demorou demais para responder. Tente de novo.',
   formato: 'O Gemini respondeu de um jeito que eu não entendi. Tente de novo.'
 };
 const textoErro = () => ERROS[erro] || `Não consegui responder agora${erro.startsWith('modelo:') ? ` (o Gemini deu erro ${erro.slice(7)})` : ''}. Tente de novo.`;

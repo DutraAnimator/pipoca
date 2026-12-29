@@ -1054,8 +1054,10 @@ async function modelosIA() {
   const estaveis = nomes.filter(n => /^gemini-\d+(\.\d+)?-flash(-lite)?$/.test(n)).sort((a, b) => versao(b) - versao(a));
   const cheios = estaveis.filter(n => !n.endsWith('-lite')), leves = estaveis.filter(n => n.endsWith('-lite'));
   const principal = cheios[0] || 'gemini-flash-latest';
-  const lista = [[principal, 'low', true], [principal, 'low', false], [principal, null, false]];
-  for (const m of ['gemini-flash-latest', cheios[1], leves[0], 'gemini-flash-lite-latest'])
+  // Primeiro a Flash mais nova (com pesquisa no Google e sem); depois modelos diferentes, para o caso de
+  // aquela estar sobrecarregada: a Lite mais nova, a Flash anterior e os apelidos "latest".
+  const lista = [[principal, 'low', true], [principal, 'low', false]];
+  for (const m of [leves[0], cheios[1], 'gemini-flash-latest', 'gemini-flash-lite-latest', leves[1], cheios[2]])
     if (m && !lista.some(l => l[0] === m)) lista.push([m, null, false]);
   if (nomes.length) iaModelos = lista;
   return lista;
@@ -1063,34 +1065,45 @@ async function modelosIA() {
 
 async function geminiTexto(sistema, mensagem, interno) {
   iaErro = 'modelo';
-  for (const [modelo, pensar, pesquisar] of await modelosIA()) {
-    if (interno && pesquisar) continue;
-    const config = { maxOutputTokens: 4000 };
-    // A busca do Google não anda junto com o modo "só JSON": aí o JSON vem no texto.
-    if (!pesquisar) config.responseMimeType = 'application/json';
-    if (pensar) config.thinkingConfig = { thinkingLevel: pensar };
-    const corpo = { system_instruction: { parts: [{ text: sistema }] }, contents: [{ role: 'user', parts: [{ text: mensagem }] }], generationConfig: config };
-    if (pesquisar) corpo.tools = [{ google_search: {} }];
-    const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), pesquisar ? 40000 : 30000);
-    let resp;
-    try {
-      resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': IA_CHAVE }, body: JSON.stringify(corpo), signal: ctl.signal
-      });
-    } catch (e) { clearTimeout(t); iaErro = 'rede'; continue; }
-    clearTimeout(t);
-    if (!resp.ok) {
-      const msg = (await resp.json().catch(() => null))?.error?.message || '';
-      // Chave recusada: não adianta outro modelo. Sem cota ou modelo que saiu do ar: o próximo.
-      if (resp.status === 401 || /API key/i.test(msg) || (resp.status === 403 && !pesquisar)) { iaErro = 'chave'; return null; }
-      iaErro = resp.status === 429 ? 'cota' : 'modelo:' + resp.status;
-      continue;
+  const fim = Date.now() + 70000, caidos = new Set(), espera = ms => new Promise(r => setTimeout(r, ms));
+  // Duas voltas: se todos estiverem sobrecarregados (503), espera um pouco e tenta de novo uma vez.
+  for (let volta = 0; volta < 2; volta++) {
+    if (volta) { if (iaErro !== 'ocupado' || Date.now() > fim - 15000) break; caidos.clear(); await espera(2500); }
+    for (const [modelo, pensar, pesquisar] of await modelosIA()) {
+      if ((interno || volta) && pesquisar) continue;
+      if (caidos.has(modelo) || Date.now() > fim) continue;
+      const config = { maxOutputTokens: 4000 };
+      // A busca do Google não anda junto com o modo "só JSON": aí o JSON vem no texto.
+      if (!pesquisar) config.responseMimeType = 'application/json';
+      if (pensar) config.thinkingConfig = { thinkingLevel: pensar };
+      const corpo = { system_instruction: { parts: [{ text: sistema }] }, contents: [{ role: 'user', parts: [{ text: mensagem }] }], generationConfig: config };
+      if (pesquisar) corpo.tools = [{ google_search: {} }];
+      const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), Math.min(pesquisar ? 35000 : 25000, Math.max(5000, fim - Date.now())));
+      let resp;
+      try {
+        resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': IA_CHAVE }, body: JSON.stringify(corpo), signal: ctl.signal
+        });
+      } catch (e) { clearTimeout(t); iaErro = ctl.signal.aborted ? 'demora' : 'rede'; if (!pesquisar) caidos.add(modelo); continue; }
+      clearTimeout(t);
+      if (!resp.ok) {
+        const msg = (await resp.json().catch(() => null))?.error?.message || '';
+        // Chave recusada: não adianta outro modelo.
+        if (resp.status === 401 || /API key/i.test(msg) || (resp.status === 403 && !pesquisar)) { iaErro = 'chave'; return null; }
+        // A pesquisa no Google não deu (cota da pesquisa, por exemplo): o mesmo modelo sem ela.
+        if (pesquisar && resp.status !== 503) continue;
+        // Sobrecarregado, sem cota ou fora do ar: pula as outras variações dele e vai para outro modelo.
+        iaErro = resp.status === 503 || resp.status === 500 ? 'ocupado' : resp.status === 429 ? 'cota' : 'modelo:' + resp.status;
+        caidos.add(modelo);
+        if (resp.status === 503 || resp.status === 429) await espera(700);
+        continue;
+      }
+      const j = await resp.json().catch(() => null);
+      const texto = (j?.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
+      // Sem o JSON na resposta (às vezes acontece com a pesquisa): tenta o próximo.
+      if (texto.includes('{')) { iaErro = ''; return texto; }
+      iaErro = 'formato';
     }
-    const j = await resp.json().catch(() => null);
-    const texto = (j?.candidates?.[0]?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
-    // Sem o JSON na resposta (às vezes acontece com a pesquisa): tenta o próximo.
-    if (texto.includes('{')) { iaErro = ''; return texto; }
-    iaErro = 'formato';
   }
   return null;
 }
@@ -1098,6 +1111,8 @@ const IA_ERROS = {
   chave: 'O Gemini recusou a chave. Confira a chave em Perfis.',
   cota: 'A cota grátis do Gemini acabou por agora. Tente de novo daqui a pouco.',
   rede: 'Não consegui falar com o Gemini. Confira a internet e tente de novo.',
+  ocupado: 'O Gemini está sobrecarregado agora (é do lado do Google). Tente de novo daqui a um minutinho.',
+  demora: 'O Gemini demorou demais para responder. Tente de novo.',
   formato: 'O Gemini respondeu de um jeito que eu não entendi. Tente de novo.'
 };
 const textoErroIA = () => IA_ERROS[iaErro] || `Não consegui responder agora${iaErro.startsWith('modelo:') ? ` (o Gemini deu erro ${iaErro.slice(7)})` : ''}. Tente de novo.`;
@@ -2252,7 +2267,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612281900';
+const VERSAO = '202612291251';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;
