@@ -2337,8 +2337,8 @@ function continuarCopia() {
       const ep = i.season != null && i.episode != null ? sxe(i.season, i.episode) : '';
       const prog = Number(i.durationMs) > 0 ? Math.min(1, Number(i.positionMs || 0) / Number(i.durationMs)) : 0;
       const imagem = i.landscapePoster || i.background || i.backdrop || i.episodeThumbnail || i.thumbnail || i.poster || '';
-      return { nome, ep, prog, imagem: /^https:\/\//.test(imagem) ? imagem : '', link: (IOS ? linkApp : linkNuvio)(serie ? 'tv' : 'movie', id) };
-    }).filter(Boolean).slice(0, 3);
+      return { id, nome, ep, prog, imagem: /^https:\/\//.test(imagem) ? imagem : '', link: (IOS ? linkApp : linkNuvio)(serie ? 'tv' : 'movie', id) };
+    }).filter(Boolean).filter(i => !tiradosCont[i.id]).slice(0, 3);
   } catch (e) { return []; }
 }
 const sxe = (t, e) => `S${String(t).padStart(2, '0')}E${String(e).padStart(2, '0')}`;
@@ -2481,8 +2481,12 @@ async function buscaNuvioNuvem() {
       if (!k) continue;
       if (!porTitulo.has(k) || Number(l.last_watched) > Number(porTitulo.get(k).last_watched)) porTitulo.set(k, l);
     }
-    const ordem = [...porTitulo.values()].sort((a, b) => Number(b.last_watched) - Number(a.last_watched)).slice(0, 36);
-    const itens = (await Promise.all(ordem.map(l => nuvioItem(l).catch(() => null)))).filter(Boolean).slice(0, 30);
+    // Sem o que a pessoa tirou do Continuar (a não ser que tenha assistido de novo depois).
+    const tir = await lerTirados();
+    const ordem = [...porTitulo.values()].filter(l => !(Number(tir[String(l.content_id)]) >= Number(l.last_watched)))
+      .sort((a, b) => Number(b.last_watched) - Number(a.last_watched)).slice(0, 36);
+    const itens = (await Promise.all(ordem.map(l => nuvioItem(l).then(i => i && { ...i, id: String(l.content_id) }).catch(() => null))))
+      .filter(Boolean).slice(0, 30);
     nuvioNuvem = itens;
     nuvioNuvemEm = Date.now();
     if (aba === 'casa' && $('nuvioCont')) desenhaNuvio(false);
@@ -2496,10 +2500,61 @@ async function linhasNuvio() {
 function desenhaNuvio(buscar = true) {
   const itens = nuvioNuvem || continuarCopia();
   $('nuvioCont').innerHTML = `<div class="nvtopo"><h3 class="t">Continuar</h3><a class="chip" href="${IOS ? 'nuvio://' : NUVIO}">Abrir o Nuvio</a></div>`
-    + (itens.length ? `<div class="fil nv">${itens.slice(0, 15).map(i => `<a class="nvc" href="${esc(i.link)}"><span class="nvi">${i.imagem ? `<img src="${esc(i.imagem)}" alt="" loading="lazy">` : ''}${i.prog ? `<i style="width:${Math.max(4, Math.round(i.prog * 100))}%"></i>` : ''}</span><b>${esc(i.nome)}</b>${i.ep ? `<small>${esc(i.ep)}</small>` : ''}</a>`).join('')}</div>`
+    + (itens.length ? `<div class="fil nv">${itens.slice(0, 15).map(i => `<a class="nvc" draggable="false" data-cid="${esc(i.id || '')}" href="${esc(i.link)}"><span class="nvi">${i.imagem ? `<img src="${esc(i.imagem)}" alt="" loading="lazy">` : ''}${i.prog ? `<i style="width:${Math.max(4, Math.round(i.prog * 100))}%"></i>` : ''}</span><b>${esc(i.nome)}</b>${i.ep ? `<small>${esc(i.ep)}</small>` : ''}</a>`).join('')}</div>`
       : '<p class="sub">Abra o Nuvio aqui uma vez e entre com a sua conta: o que vocês estão vendo aparece nesta linha.</p>');
   if (buscar) atualizaNuvioNuvem();
 }
+
+// ---------- Tirar do Continuar: segurar o card (ou o botão direito no computador).
+// Fica no banco da casa por pessoa (config "tirados:<pessoa>": título → quando, em ms), e a TV lê
+// o mesmo. Se a pessoa assistir de novo depois, o título volta para o Continuar.
+let tiradosCont = {};
+async function lerTirados() {
+  if (DEMO) return tiradosCont;
+  try { tiradosCont = JSON.parse((await B.lerConfig('tirados:' + eu)) || '{}') || {}; } catch (e) {}
+  return tiradosCont;
+}
+function perguntaTirar(id, nomeTitulo) {
+  abre(`<div class="box"><h3>Tirar do Continuar?</h3><p>${esc(nomeTitulo)} sai da fileira Continuar no celular, no navegador e na TV. Se alguém assistir de novo, ele volta.</p>
+    <div class="lin"><button class="forte" id="bTirar">Tirar do Continuar</button><button id="fTirar">Cancelar</button></div></div>`);
+  $('fTirar').onclick = fecha;
+  $('bTirar').onclick = () => { fecha(); tirarDoContinuar(id); };
+}
+async function tirarDoContinuar(id) {
+  tiradosCont[id] = Date.now();
+  if (nuvioNuvem) nuvioNuvem = nuvioNuvem.filter(i => i.id !== id);
+  if ($('nuvioCont')) desenhaNuvio(false);
+  if (DEMO) return;
+  try {
+    const atual = JSON.parse((await B.lerConfig('tirados:' + eu)) || '{}') || {};
+    atual[id] = tiradosCont[id];
+    await B.gravarConfig('tirados:' + eu, JSON.stringify(atual));
+    tiradosCont = atual;
+  } catch (e) { toast('Não deu para tirar do Continuar agora'); }
+}
+(function segurarContinuar() {
+  const box = $('nuvioCont');
+  if (!box) return;
+  let timer = null, segurou = false, x0 = 0, y0 = 0;
+  const cancela = () => { clearTimeout(timer); timer = null; };
+  const card = ev => ev.target.closest?.('.nvc[data-cid]');
+  const pergunta = a => { if (a.dataset.cid) perguntaTirar(a.dataset.cid, a.querySelector('b')?.textContent || 'Este título'); };
+  box.addEventListener('pointerdown', ev => {
+    const a = card(ev); if (!a) return;
+    segurou = false; x0 = ev.clientX; y0 = ev.clientY; cancela();
+    timer = setTimeout(() => { timer = null; segurou = true; navigator.vibrate?.(15); pergunta(a); }, 550);
+  });
+  box.addEventListener('pointermove', ev => { if (timer && Math.hypot(ev.clientX - x0, ev.clientY - y0) > 10) cancela(); });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => box.addEventListener(t, cancela));
+  // O toque que segurou não abre o filme.
+  box.addEventListener('click', ev => { if (segurou) { ev.preventDefault(); ev.stopPropagation(); segurou = false; } }, true);
+  box.addEventListener('contextmenu', ev => {
+    const a = card(ev); if (!a) return;
+    ev.preventDefault();
+    if (segurou) return;          // o toque longo já perguntou
+    cancela(); segurou = true; pergunta(a);
+  });
+})();
 
 function desenhaCasa() {
   desenhaNuvio();
@@ -3032,7 +3087,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612292015';
+const VERSAO = '202612292227';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;
