@@ -1462,7 +1462,7 @@ async function acharCena(x, imdb, t, e, cena, minuto) {
       }
     }
     if (seg == null) seg = Number(j.segundos);
-    return Number.isFinite(seg) && seg > 0 ? Math.max(0, seg - 4) : estimativa;
+    return Number.isFinite(seg) && seg > 0 ? Math.max(0, seg - 8) : estimativa;
   } catch (err) { return estimativa; }
 }
 // Dar play (aqui ou na TV), numa cena quando pediram uma.
@@ -2936,7 +2936,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612291620';
+const VERSAO = '202612291627';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;
