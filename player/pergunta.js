@@ -1,3 +1,4 @@
+import * as Estilo from './estilo.js';
 // Perguntar ao Pipoca no meio do filme (o mesmo do player da TV): com o vídeo pausado, quem está
 // no elenco (foto e personagem) e um campo para perguntar ao assistente sobre o que está passando
 // ("essa atriz é a mesma de Duna?"). Tocar numa pessoa do elenco já pergunta onde mais ela apareceu.
@@ -208,8 +209,12 @@ async function perguntar(c, ctx, pergunta, gente) {
     'Você tem uma memória da casa (as anotações abaixo). Quando contarem algo que vale para as próximas vezes (que amaram o filme, ' +
     'que querem mais daquele diretor ou daquela atriz), anote em "lembrar" frases curtas e completas, com nomes. Se pedirem para ' +
     'esquecer algo, ponha em "esquecer" o texto exato da anotação. Não anote o que já está nas anotações. ' +
+    'Para mudar o jeito da legenda ("deixa a legenda amarela e em itálico", "aumenta a legenda", "põe um fundo", "volta ao normal"), ' +
+    'mande "legenda" com só o que pedirem: {"cor": "amarelo" ou "#RRGGBB", "italico": true, "negrito": false, "tamanho": "maior", ' +
+    '"menor" ou um número de 50 a 250 (%), "fundo": true, "contorno": true, "fonte": "padrao", "serifa" ou "maquina", "padrao": true ' +
+    'para voltar ao normal}, e diga na frase o que mudou. ' +
     'Responda somente com JSON, neste formato: {"frase": "a resposta", "titulos": [{"titulo": "título original", "ano": 2014, ' +
-    '"tipo": "filme" ou "serie", "motivo": "em até 12 palavras"}], "lembrar": [], "esquecer": []}';
+    '"tipo": "filme" ou "serie", "motivo": "em até 12 palavras"}], "lembrar": [], "esquecer": [], "legenda": null}';
   const historico = conversaGuardada().filter((t) => t.pergunta && t.texto).slice(-12).flatMap((t) => [
     { role: 'user', parts: [{ text: t.pergunta }] }, { role: 'model', parts: [{ text: t.texto }] }]);
   const antes = '';
@@ -221,6 +226,8 @@ async function perguntar(c, ctx, pergunta, gente) {
   let lido;
   try { lido = JSON.parse(texto.slice(a, b + 1)); } catch (_) { erro = 'formato'; return null; }
   const frase = String(lido.frase || '');
+  const legenda = Estilo.pedidoLegenda(lido.legenda);
+  if (legenda) window.dispatchEvent(new CustomEvent('pipoca:legenda', { detail: legenda }));
   guardaNaConversa({ pergunta: `${pergunta} (vendo ${ctx.nome || "o título"}, aos ${ctx.minuto} min)`, texto: frase, vivo: false, itens: [] });
   const lembrar = Array.isArray(lido.lembrar) ? lido.lembrar : [];
   const esquecer = Array.isArray(lido.esquecer) ? lido.esquecer : [];

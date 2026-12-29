@@ -1356,6 +1356,10 @@ async function perguntarIA(pedido, interno = false, ficha = null, conversa = fal
     `"titulos". Uma série que não está na lista "Vendo agora" ("continua Breaking Bad"): use "tocar" com ela, que o ` +
     `Pipoca sabe o episódio onde pararam. Para continuar algo que estavam vendo ("continua o filme francês ` +
     `que eu via com a Carol"), use {"tipo": "continuar", "vendo": 0} com o número da lista "Vendo agora". ` +
+    `Para mudar o jeito da legenda do player ("deixa a legenda amarela e em itálico", "aumenta a legenda", "põe um fundo na ` +
+    `legenda", "volta a legenda ao normal"), mande "legenda" com só o que pedirem: {"cor": "amarelo" ou "#RRGGBB", "italico": true, ` +
+    `"negrito": false, "tamanho": "maior", "menor" ou um número de 50 a 250 (%), "fundo": true, "contorno": true, "fonte": "padrao", ` +
+    `"serifa" ou "maquina", "padrao": true para voltar ao normal}, com "onde": "tv" dentro dela se for a legenda da TV. ` +
     `Responda somente com JSON, neste formato: ` +
     `{"texto": "a sua resposta, em texto livre, do tamanho que a pergunta pedir (pode ter quebras de linha)", ` +
     `"titulos": [{"titulo": "título original", "ano": 2014, "tipo": "filme" ou "serie", ` +
@@ -1407,6 +1411,7 @@ async function perguntarIA(pedido, interno = false, ficha = null, conversa = fal
       if (ids.length) acoes.push({ tipo: tipoA, x: s.x, ids, nota: Number(ac.nota) || null });
     } else if (tipoA === 'tocar' || tipoA === 'abrir') acoes.push({ tipo: tipoA, x: s.x });
   }
+  if (lido.legenda) { const l = await legendaPedida(lido.legenda).catch(() => null); if (l) acoes.push(l); }
   return { pedido, frase, texto: frase, itens, acoes };
 }
 
@@ -1417,9 +1422,20 @@ async function mandaPraTV(pedido, aviso = true) {
   try {
     await B.gravarConfig('tv:pedido', JSON.stringify({ ...pedido, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), quando: new Date().toISOString() }));
     const hms = v => `${Math.floor(v / 3600)}:${String(Math.floor(v % 3600 / 60)).padStart(2, '0')}:${String(Math.floor(v % 60)).padStart(2, '0')}`;
-    if (aviso) toast(pedido.acao === 'tocar' ? `Mandei pra TV: ${pedido.titulo?.titulo || ''}${pedido.segundos ? ' (a cena em ' + hms(pedido.segundos) + ')' : ''}.` : pedido.acao === 'abrir' ? `Abri na TV: ${pedido.titulo?.titulo || ''}.` : 'Mostrando na TV.');
+    if (aviso) toast(pedido.acao === 'tocar' ? `Mandei pra TV: ${pedido.titulo?.titulo || ''}${pedido.segundos ? ' (a cena em ' + hms(pedido.segundos) + ')' : ''}.` : pedido.acao === 'abrir' ? `Abri na TV: ${pedido.titulo?.titulo || ''}.` : pedido.acao === 'legenda' ? 'Mudei a legenda da TV.' : 'Mostrando na TV.');
     return true;
   } catch (e) { toast('Não consegui mandar pra TV agora.'); return false; }
+}
+// O jeito da legenda ("deixa a legenda amarela e em itálico"): no player deste aparelho, ou na TV.
+async function legendaPedida(l) {
+  const Est = await import('./player/estilo.js');
+  const p = Est.pedidoLegenda(l);
+  return p ? { tipo: 'legenda', p, onde: /tv/i.test(String(l?.onde || '')) ? 'tv' : '', texto: Est.descrever(p) } : null;
+}
+async function legendaAqui(p) {
+  const Est = await import('./player/estilo.js');
+  Est.salvar(Est.comPedido(Est.ler(), p));
+  toast(`Legenda ${Est.descrever(p)}, no player deste aparelho.`);
 }
 async function imdbDe(x) {
   const d = await tmdb(`/${x.midia}/${x.id}/external_ids`).catch(() => null);
@@ -1541,6 +1557,7 @@ function iaExecutar(acoes) {
     else if (a.tipo === 'abrir') { if (a.onde === 'tv') mandaPraTV({ acao: 'abrir', titulo: resumoTitulo(a.x) }); else abreFicha({ ...a.x }); }
     else if (a.tipo === 'tocar') { avisa(); tocarPedido(a); return; }
     else if (a.tipo === 'continuar') { location.href = a.link; return; }
+    else if (a.tipo === 'legenda') { if (a.onde === 'tv') mandaPraTV({ acao: 'legenda', legenda: a.p }); else legendaAqui(a.p); }
   }
   avisa();
 }
@@ -1667,6 +1684,13 @@ const LIVE_FUNCOES = [{
     nota: { type: 'INTEGER', description: 'de 1 a 5, só com "visto"' },
     titulo: { type: 'STRING' }, ano: { type: 'INTEGER' }, tipo: { type: 'STRING', enum: ['filme', 'serie'] },
     quem: { type: 'ARRAY', items: { type: 'STRING' } }, vendo: { type: 'INTEGER' } }, required: ['acao'] }
+}, {
+  name: 'mudar_legenda',
+  description: 'Muda o jeito da legenda do player, só com o que pedirem ("deixa a legenda amarela e em itálico", "aumenta a legenda", "volta ao normal"). Com onde "tv", na TV da sala; sem, no player deste aparelho. Responde ok: true quando deu certo.',
+  parameters: { type: 'OBJECT', properties: { cor: { type: 'STRING', description: 'nome da cor em português ou #RRGGBB' },
+    italico: { type: 'BOOLEAN' }, negrito: { type: 'BOOLEAN' }, tamanho: { type: 'STRING', description: '"maior", "menor" ou de 50 a 250 (%)' },
+    fundo: { type: 'BOOLEAN' }, contorno: { type: 'BOOLEAN' }, fonte: { type: 'STRING', enum: ['padrao', 'serifa', 'maquina'] },
+    padrao: { type: 'BOOLEAN', description: 'volta tudo ao normal' }, onde: { type: 'STRING', enum: ['aqui', 'tv'] } } }
 }];
 
 // O que já foi conversado (escrito ou falado), para ele lembrar quando o microfone abre de novo.
@@ -1691,6 +1715,7 @@ function liveSistema(contexto) {
     `lista, marcar como visto (com nota) ou sem interesse, abrir, dar play ou continuar algo; para vários títulos, uma chamada ` +
     `para cada. "Na TV" (coloca na TV, abre na TV, mostra na TV) é a TV da sala: use onde "tv"; a conversa continua aqui. ` +
     `Uma cena pedida ("a cena do Muad'Dib no verme") vai em "cena" e "minuto"; diga que está procurando a cena. ` +
+    `Para mudar o jeito da legenda (cor, itálico, tamanho, fundo), chame mudar_legenda; "a legenda da TV" é com onde "tv". ` +
     `Nunca diga que fez algo antes de agir responder ok: true; se não der certo, diga que não conseguiu. "Esse filme", sem nome, é o último que viram pelo Pipoca.\n\n${contexto}${liveHistorico()}`;
 }
 
@@ -1882,6 +1907,13 @@ async function liveFuncao(sessao, nomeF, args) {
       const naoAchados = pedidos.filter((_, i) => !achados[i]).map(it => it.titulo);
       return naoAchados.length ? { mostrados: achados.filter(Boolean).length, nao_existem_no_catalogo: naoAchados,
         aviso: 'Esses títulos não existem no catálogo: não fale deles e, se já falou, corrija.' } : { mostrados: achados.filter(Boolean).length };
+    }
+    if (nomeF === 'mudar_legenda') {
+      const l = await legendaPedida(args);
+      if (!l) return { ok: false, motivo: 'nada para mudar' };
+      if (l.onde === 'tv') return { ok: await mandaPraTV({ acao: 'legenda', legenda: l.p }), na_tv: true, mudou: l.texto };
+      await legendaAqui(l.p);
+      return { ok: true, mudou: l.texto };
     }
     if (nomeF === 'anotar_na_memoria') {
       await iaMudarMemoria(Array.isArray(args.lembrar) ? args.lembrar : [], Array.isArray(args.esquecer) ? args.esquecer : []);
@@ -2956,7 +2988,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612291848';
+const VERSAO = '202612291917';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;

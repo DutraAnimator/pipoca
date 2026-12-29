@@ -9,7 +9,7 @@
 <link rel="icon" href="../icons/icon-192.png">
 <style>
 :root{--fundo:#17080d;--painel:#26101a;--tinta:#fbeff2;--suave:#c9a9b4;--quero:#ff4d6d;--estrela:#ffd166;
-  --leg-tam:1;--leg-pos:8%;--leg-fundo:transparent;--leg-cor:#fff;--leg-peso:600;--leg-sombra:none;--leg-cantos:4px;
+  --leg-tam:1;--leg-pos:8%;--leg-fundo:transparent;--leg-cor:#fff;--leg-peso:600;--leg-estilo:normal;--leg-sombra:none;--leg-cantos:4px;
   --leg-fonte:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
@@ -21,7 +21,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
 
 /* Legenda desenhada pelo Pipoca */
 #legenda{position:absolute;left:5%;right:5%;bottom:var(--leg-pos);text-align:center;pointer-events:none;
-  font-size:calc(clamp(18px,3.4vw,46px) * var(--leg-tam));line-height:1.25;font-weight:var(--leg-peso);font-family:var(--leg-fonte);color:var(--leg-cor);transition:bottom .15s}
+  font-size:calc(clamp(18px,3.4vw,46px) * var(--leg-tam));line-height:1.25;font-weight:var(--leg-peso);font-style:var(--leg-estilo);font-family:var(--leg-fonte);color:var(--leg-cor);transition:bottom .15s}
 #legenda span{display:inline;padding:.08em .35em;background:var(--leg-fundo);border-radius:var(--leg-cantos);box-decoration-break:clone;-webkit-box-decoration-break:clone;
   text-shadow:var(--leg-sombra)}
 #palco.com-controles #legenda{bottom:max(var(--leg-pos), 128px)}
@@ -118,7 +118,7 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
 .iaFoto img{width:100%;height:100%;object-fit:cover;display:block}
 .iaPessoa .txt b{display:block;font-size:14px}.iaPessoa .txt small{display:block;color:var(--suave);font-size:12px}
 .previa{position:sticky;top:-14px;z-index:1;margin:0 -14px 6px;padding:18px 12px;text-align:center;background:linear-gradient(135deg,#3b4a5a,#7a5a3a 50%,#2a3a2a);
-  font-size:calc(19px * var(--leg-tam));line-height:1.25;font-weight:var(--leg-peso);font-family:var(--leg-fonte);color:var(--leg-cor)}
+  font-size:calc(19px * var(--leg-tam));line-height:1.25;font-weight:var(--leg-peso);font-style:var(--leg-estilo);font-family:var(--leg-fonte);color:var(--leg-cor)}
 .previa span{padding:.08em .35em;background:var(--leg-fundo);border-radius:var(--leg-cantos);box-decoration-break:clone;-webkit-box-decoration-break:clone;text-shadow:var(--leg-sombra)}
 @media (max-height:520px){#painel{top:10px;bottom:10px;max-height:none}}
 @media (max-width:640px){#painel{right:8px;width:calc(100vw - 16px);bottom:96px}.opcao{padding:9px 10px}.ajuste{padding:6px 10px}}

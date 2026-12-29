@@ -1031,6 +1031,7 @@ function painelAparencia(box) {
   cores(box, 'Cor', Estilo.CORES_TEXTO, () => estilo.textColor, (c) => (estilo.textColor = c));
   ajuste(box, 'Opacidade', () => `${estilo.textOpacity}%`, (d) => mudarEstilo(() => (estilo.textOpacity = Math.max(20, Math.min(100, estilo.textOpacity + d * 10)))));
   chave(box, 'Negrito', () => estilo.bold, (v) => (estilo.bold = v));
+  chave(box, 'Itálico', () => estilo.italic, (v) => (estilo.italic = v));
   escolhas(box, 'Fonte', Estilo.FONTES, () => estilo.fontId, (v) => (estilo.fontId = v));
 
   secao(box, 'Contorno');
@@ -1078,6 +1079,14 @@ function painelAparencia(box) {
     }
   });
 }
+
+// O assistente do player muda o jeito da legenda ("deixa amarela e em itálico") na hora.
+window.addEventListener('pipoca:legenda', (ev) => {
+  const p = ev.detail;
+  if (!p) return;
+  mudarEstilo(() => Object.assign(estilo, Estilo.comPedido(estilo, p)));
+  aviso(`Legenda ${Estilo.descrever(p)}.`);
+});
 
 function mudarEstilo(fn) {
   fn();

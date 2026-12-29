@@ -8,6 +8,7 @@ export const PADRAO = Object.freeze({
   textColor: '#FFFFFF',
   textOpacity: 100, // %
   bold: false,
+  italic: false,
   fontId: 'default', // default | serif | mono
   outlineEnabled: true,
   outlineColor: '#000000',
@@ -41,6 +42,7 @@ export function normalizar(e = {}) {
     textColor: cor(e.textColor, P.textColor),
     textOpacity: lim(e.textOpacity, 20, 100, P.textOpacity),
     bold: e.bold === true,
+    italic: e.italic === true,
     fontId: ['default', 'serif', 'mono'].includes(e.fontId) ? e.fontId : P.fontId,
     outlineEnabled: e.outlineEnabled !== false,
     outlineColor: cor(e.outlineColor, P.outlineColor),
@@ -138,11 +140,79 @@ export function css(e) {
     '--leg-pos': `${e.posicao}%`,
     '--leg-cor': rgba(e.textColor, e.textOpacity),
     '--leg-peso': e.bold ? '800' : '600',
+    '--leg-estilo': e.italic ? 'italic' : 'normal',
     '--leg-fonte': e.fontId === 'serif' ? 'Georgia, "Times New Roman", serif' : e.fontId === 'mono' ? '"Courier New", Courier, monospace' : '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif',
     '--leg-sombra': sombras.length ? sombras.join(',') : 'none',
     '--leg-fundo': e.backgroundOpacity > 0 ? rgba(e.backgroundColor, e.backgroundOpacity) : 'transparent',
     '--leg-cantos': `${e.backgroundRadius}px`
   };
+}
+
+// ---------- Pedidos do assistente ("deixa a legenda amarela e em itálico")
+
+export const CORES_PEDIDO = {
+  branco: '#FFFFFF', branca: '#FFFFFF', amarelo: '#FFE14D', amarela: '#FFE14D', ciano: '#7FE7FF', azul: '#7FB2FF',
+  verde: '#9BFF8A', rosa: '#FF9ED8', cinza: '#C8C8C8', laranja: '#FFB347', vermelho: '#FF6B6B', vermelha: '#FF6B6B',
+  roxo: '#C3A6FF', roxa: '#C3A6FF', lilás: '#C3A6FF', lilas: '#C3A6FF', dourado: '#FFD166', dourada: '#FFD166'
+};
+
+/** O "legenda" que o Gemini mandou, só com o que a pessoa pediu (null quando não sobra nada). */
+export function pedidoLegenda(l) {
+  if (!l || typeof l !== 'object') return null;
+  const p = {};
+  const sim = (v) => (typeof v === 'boolean' ? v : /^(true|sim|yes|1)$/i.test(String(v)) ? true : /^(false|n[aã]o|no|0)$/i.test(String(v)) ? false : undefined);
+  const c = String(l.cor || '').trim().toLowerCase();
+  if (/^#[0-9a-f]{6}$/.test(c)) p.cor = c.toUpperCase();
+  else if (CORES_PEDIDO[c]) p.cor = CORES_PEDIDO[c];
+  for (const k of ['italico', 'negrito', 'fundo', 'contorno']) {
+    const v = l[k] == null ? undefined : sim(l[k]);
+    if (v !== undefined) p[k] = v;
+  }
+  const t = Number(String(l.tamanho ?? '').replace('%', ''));
+  if (Number.isFinite(t) && t >= 50 && t <= 250) p.tamanho = Math.round(t);
+  else if (/maior|aument/i.test(String(l.tamanho || ''))) p.passo = 1;
+  else if (/menor|diminu/i.test(String(l.tamanho || ''))) p.passo = -1;
+  if (Number(l.passo)) p.passo = Number(l.passo) > 0 ? 1 : -1;
+  const f = String(l.fonte || '').toLowerCase();
+  if (/serif/.test(f)) p.fonte = 'serif';
+  else if (/mono|m[aá]q/.test(f)) p.fonte = 'mono';
+  else if (/padr|default/.test(f)) p.fonte = 'default';
+  if (sim(l.padrao) === true) p.padrao = true;
+  return Object.keys(p).length ? p : null;
+}
+
+/** O estilo depois do pedido (os idiomas ficam como estão). */
+export function comPedido(e, p) {
+  let n = { ...e };
+  if (p.padrao) n = { ...normalizar({}), idioma: e.idioma, idioma2: e.idioma2, posicao: e.posicao };
+  if (p.cor) n.textColor = p.cor;
+  if (p.italico !== undefined) n.italic = p.italico;
+  if (p.negrito !== undefined) n.bold = p.negrito;
+  if (p.fundo !== undefined) n.backgroundOpacity = p.fundo ? Math.max(n.backgroundOpacity, 60) : 0;
+  if (p.contorno !== undefined) n.outlineEnabled = p.contorno;
+  if (p.tamanho) n.fontSize = p.tamanho;
+  else if (p.passo) n.fontSize = lim(n.fontSize + 20 * p.passo, 50, 250, n.fontSize);
+  if (p.fonte) n.fontId = p.fonte;
+  return normalizar(n);
+}
+
+/** "amarela, em itálico" — para o aviso. */
+export function descrever(p) {
+  const partes = [];
+  if (p.padrao) partes.push('de volta ao normal');
+  if (p.cor) {
+    const nome = Object.entries(CORES_PEDIDO).find(([k, v]) => v === p.cor && /a$|e$|o$|s$/.test(k) && !/o$/.test(k))?.[0]
+      || Object.entries(CORES_PEDIDO).find(([, v]) => v === p.cor)?.[0];
+    partes.push(nome || 'na cor nova');
+  }
+  if (p.italico !== undefined) partes.push(p.italico ? 'em itálico' : 'sem itálico');
+  if (p.negrito !== undefined) partes.push(p.negrito ? 'em negrito' : 'sem negrito');
+  if (p.tamanho) partes.push(`no tamanho ${p.tamanho}%`);
+  else if (p.passo) partes.push(p.passo > 0 ? 'maior' : 'menor');
+  if (p.fundo !== undefined) partes.push(p.fundo ? 'com fundo' : 'sem fundo');
+  if (p.contorno !== undefined) partes.push(p.contorno ? 'com contorno' : 'sem contorno');
+  if (p.fonte) partes.push({ serif: 'com serifa', mono: 'em letra de máquina', default: 'na letra normal' }[p.fonte]);
+  return partes.join(', ');
 }
 
 /** Tira as descrições para surdos: [música], (risos), ♪ e "NOME:" no começo da fala. */
