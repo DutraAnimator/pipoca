@@ -97,6 +97,11 @@ video{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;backgr
 .iaBotao{display:flex;align-items:center;gap:6px;padding:0 14px;border-radius:14px;background:var(--quero,#e8546b);color:#fff;font-weight:700}
 .iaBotao svg,.iaFrase svg,.iaPensa svg{width:18px;height:18px;fill:currentColor;flex:none}
 .iaFrase{display:flex;gap:8px;margin:6px 6px 10px;line-height:1.45}
+.iaMic{display:grid;place-items:center;width:44px;flex:none;border-radius:14px;background:rgba(255,255,255,.1);color:#fff}
+.iaMic svg{width:20px;height:20px}
+.iaMic.ouvindo{background:var(--quero,#e8546b);animation:iapulsa 1.1s ease-in-out infinite}
+.iaAntes{margin:0 6px 8px;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.05);font-size:13px;line-height:1.4;color:var(--suave)}
+.iaAntes p{margin:3px 0}.iaAntes .eu{color:#fff;opacity:.8}.iaAntes .eu::before{content:'Você: ';opacity:.6}
 .iaFrase svg,.iaPensa svg{color:var(--quero,#e8546b);margin-top:2px}
 .iaPensa{display:flex;gap:8px;align-items:center;margin:10px 6px;color:var(--suave)}
 .iaPensa svg{animation:iapulsa 1.1s ease-in-out infinite}

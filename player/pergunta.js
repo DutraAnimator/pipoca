@@ -249,10 +249,41 @@ export function painelPerguntar(box, ctx) {
   const botao = el('button', 'iaBotao');
   botao.type = 'submit';
   botao.innerHTML = ICO_IA + '<span>Perguntar</span>';
-  form.append(campo, botao);
+  // Microfone: dita a pergunta e o Pipoca responde falando (onde o navegador tiver reconhecimento de voz).
+  const Reconhece = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let mic = null;
+  if (Reconhece) {
+    mic = el('button', 'iaMic');
+    mic.type = 'button';
+    mic.setAttribute('aria-label', 'Perguntar falando');
+    mic.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+    form.append(campo, mic, botao);
+  } else form.append(campo, botao);
   box.appendChild(form);
+  // O comecinho da conversa que já vinha (busca, ficha ou ao vivo), para continuar dela.
+  const antes = conversaGuardada().filter((t) => t.pergunta && t.texto).slice(-2);
+  if (antes.length) {
+    const hist = el('div', 'iaAntes');
+    for (const t of antes) {
+      hist.appendChild(el('p', 'eu', t.pergunta));
+      hist.appendChild(el('p', 'ele', t.texto.length > 220 ? t.texto.slice(0, 217) + '…' : t.texto));
+    }
+    box.appendChild(hist);
+  }
   const resposta = el('div', 'iaResposta');
   box.appendChild(resposta);
+  let falar = false;
+  const fala = (texto) => {
+    if (!falar || !window.speechSynthesis) return;
+    try {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(texto);
+      u.lang = 'pt-BR';
+      const voz = speechSynthesis.getVoices().find((v) => /pt[-_]BR/i.test(v.lang));
+      if (voz) u.voice = voz;
+      speechSynthesis.speak(u);
+    } catch (_) {}
+  };
   const elencoBox = el('div', 'iaElenco');
   box.appendChild(elencoBox);
 
@@ -278,6 +309,7 @@ export function painelPerguntar(box, ctx) {
       f.innerHTML = ICO_IA;
       f.appendChild(el('span', '', r.frase));
       resposta.appendChild(f);
+      fala(r.frase);
       for (const t of r.titulos) {
         const linha = el('div', 'iaTitulo');
         linha.appendChild(el('b', '', t.ano ? `${t.titulo} (${t.ano})` : t.titulo));
@@ -291,7 +323,28 @@ export function painelPerguntar(box, ctx) {
       ocupado = false;
     }
   };
-  form.addEventListener('submit', (e) => { e.preventDefault(); fazer(campo.value); });
+  form.addEventListener('submit', (e) => { e.preventDefault(); falar = false; fazer(campo.value); });
+  if (mic) {
+    let rec = null;
+    mic.addEventListener('click', () => {
+      if (rec) { rec.stop(); return; }
+      rec = new Reconhece();
+      rec.lang = 'pt-BR';
+      rec.interimResults = true;
+      mic.classList.add('ouvindo');
+      campo.value = '';
+      campo.placeholder = 'Pode falar…';
+      rec.onresult = (e) => { campo.value = Array.from(e.results).map((r) => r[0].transcript).join(''); };
+      rec.onend = () => {
+        mic.classList.remove('ouvindo');
+        campo.placeholder = 'Pergunte sobre o que está passando';
+        rec = null;
+        if (campo.value.trim()) { falar = true; fazer(campo.value); }
+      };
+      rec.onerror = () => {};
+      try { rec.start(); } catch (_) { mic.classList.remove('ouvindo'); rec = null; }
+    });
+  }
 
   // O elenco aparece assim que chega.
   (async () => {
