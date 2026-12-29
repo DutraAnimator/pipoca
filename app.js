@@ -1010,7 +1010,7 @@ function abrePerfis() {
   const s = $('bSair'); if (s) s.onclick = async () => { fecha(); await B.sair(); location.reload(); };
 }
 $('quem').onclick = abrePerfis;
-function trocaPerfil(id) { eu = id; LS.set('pipoca.eu', id); junto = junto.filter(x => x !== id); LS.set('pipoca.junto', junto); hist = []; desenhaQuem(); reiniciaFila(); desenhaAba(); ligaParaVoce(); }
+function trocaPerfil(id) { eu = id; LS.set('pipoca.eu', id); nuvioNuvem = null; nuvioNuvemEm = 0; nuvioLinhas = null; buscaNuvioNuvem(); junto = junto.filter(x => x !== id); LS.set('pipoca.junto', junto); hist = []; desenhaQuem(); reiniciaFila(); desenhaAba(); ligaParaVoce(); }
 function desenhaQuem() { const p = perfil(eu); $('quemAv').innerHTML = avDentro(p); $('quemAv').style.background = p.cor; $('quemNome').textContent = grupo().map(nome).join(' + '); }
 
 // ---------- Filtros e abas
@@ -2301,6 +2301,23 @@ async function nuvioLogin(cfg) {
 function perfilNuvio() {
   try { return Number(JSON.parse(localStorage.getItem('activeProfileId') || '"1"')) || 1; } catch (e) { return 1; }
 }
+// Cada pessoa com o seu Continuar: quem escolhe no Pipoca (Rodrigo, Carol, Gabriel) entra no perfil do
+// Nuvio com o mesmo nome, se existir (o mesmo que a TV faz). O player grava o progresso nele.
+let nuvioPerfis = null;
+const primeiroNome = v => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().split(/\s+/)[0].toLowerCase();
+async function perfilNuvioDaPessoa(cfg, at) {
+  try {
+    if (!nuvioPerfis) {
+      const r = await fetch(cfg.url + '/rest/v1/rpc/sync_pull_profiles', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', apikey: cfg.chave, Authorization: 'Bearer ' + at }, body: '{}'
+      });
+      nuvioPerfis = r.ok ? (await r.json()).map(p => ({ indice: Number(p.profile_index), nome: String(p.name || '') })).filter(p => p.indice) : [];
+    }
+    const dela = eu && nuvioPerfis.find(p => primeiroNome(p.nome) && primeiroNome(p.nome) === primeiroNome(nome(eu)));
+    if (dela && dela.indice !== perfilNuvio()) localStorage.setItem('activeProfileId', JSON.stringify(String(dela.indice)));
+  } catch (e) {}
+  return perfilNuvio();
+}
 // id do Nuvio (tt… do IMDb ou tmdb:…) → título no TMDB
 async function nuvioTitulo(idNuvio, serie) {
   const k = idNuvio + (serie ? '|tv' : '|movie');
@@ -2375,7 +2392,7 @@ async function buscaNuvioNuvem() {
     const r = await fetch(cfg.url + '/rest/v1/rpc/sync_pull_watch_progress', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', apikey: cfg.chave, Authorization: 'Bearer ' + at },
-      body: JSON.stringify({ p_profile_id: perfilNuvio() })
+      body: JSON.stringify({ p_profile_id: await perfilNuvioDaPessoa(cfg, at) })
     });
     if (!r.ok) return;
     const linhas = await r.json();
@@ -2388,8 +2405,8 @@ async function buscaNuvioNuvem() {
       if (!k) continue;
       if (!porTitulo.has(k) || Number(l.last_watched) > Number(porTitulo.get(k).last_watched)) porTitulo.set(k, l);
     }
-    const ordem = [...porTitulo.values()].sort((a, b) => Number(b.last_watched) - Number(a.last_watched)).slice(0, 14);
-    const itens = (await Promise.all(ordem.map(l => nuvioItem(l).catch(() => null)))).filter(Boolean).slice(0, 8);
+    const ordem = [...porTitulo.values()].sort((a, b) => Number(b.last_watched) - Number(a.last_watched)).slice(0, 36);
+    const itens = (await Promise.all(ordem.map(l => nuvioItem(l).catch(() => null)))).filter(Boolean).slice(0, 30);
     nuvioNuvem = itens;
     nuvioNuvemEm = Date.now();
     if (aba === 'casa' && $('nuvioCont')) desenhaNuvio(false);
@@ -2403,7 +2420,7 @@ async function linhasNuvio() {
 function desenhaNuvio(buscar = true) {
   const itens = nuvioNuvem || continuarCopia();
   $('nuvioCont').innerHTML = `<div class="nvtopo"><h3 class="t">Continuar</h3><a class="chip" href="${IOS ? 'nuvio://' : NUVIO}">Abrir o Nuvio</a></div>`
-    + (itens.length ? `<div class="fil nv">${itens.map(i => `<a class="nvc" href="${esc(i.link)}"><span class="nvi">${i.imagem ? `<img src="${esc(i.imagem)}" alt="" loading="lazy">` : ''}${i.prog ? `<i style="width:${Math.max(4, Math.round(i.prog * 100))}%"></i>` : ''}</span><b>${esc(i.nome)}</b>${i.ep ? `<small>${esc(i.ep)}</small>` : ''}</a>`).join('')}</div>`
+    + (itens.length ? `<div class="fil nv">${itens.slice(0, 15).map(i => `<a class="nvc" href="${esc(i.link)}"><span class="nvi">${i.imagem ? `<img src="${esc(i.imagem)}" alt="" loading="lazy">` : ''}${i.prog ? `<i style="width:${Math.max(4, Math.round(i.prog * 100))}%"></i>` : ''}</span><b>${esc(i.nome)}</b>${i.ep ? `<small>${esc(i.ep)}</small>` : ''}</a>`).join('')}</div>`
       : '<p class="sub">Abra o Nuvio aqui uma vez e entre com a sua conta: o que vocês estão vendo aparece nesta linha.</p>');
   if (buscar) atualizaNuvioNuvem();
 }
@@ -2939,7 +2956,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612291628';
+const VERSAO = '202612291632';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;
