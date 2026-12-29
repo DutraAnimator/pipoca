@@ -921,14 +921,15 @@ $('qBusca').addEventListener('input', () => {
   // Uma frase (4 palavras ou mais) vai para o assistente quando a pessoa para de digitar.
   const v = $('qBusca').value.trim();
   clearTimeout(perguntarNaBusca.t);
-  if (ia && ia.pedido !== v && palavras(v) < 2) { iaLimpa(); desenhaBusca(); }
-  if (IA_CHAVE && palavras(v) >= 4) perguntarNaBusca.t = setTimeout(() => perguntarNaBusca(v), 1400);
+  // Sem conversa ainda, uma frase ditada vai sozinha; com a conversa aberta, só no Enter ou no Perguntar
+  // (para não mandar uma mensagem pela metade enquanto a pessoa digita).
+  if (IA_CHAVE && !iaTemConversa() && palavras(v) >= 4) perguntarNaBusca.t = setTimeout(() => perguntarNaBusca(v), 1400);
 });
 $('qBusca').addEventListener('keydown', e => {
   if (e.key !== 'Enter') return;
   e.preventDefault(); clearTimeout(busca.t); clearTimeout(perguntarNaBusca.t);
   const v = $('qBusca').value.trim();
-  if (IA_CHAVE && palavras(v) >= 4) perguntarNaBusca(v); else busca();
+  if (IA_CHAVE && (palavras(v) >= 4 || (iaTemConversa() && palavras(v) >= 2))) perguntarNaBusca(v); else busca();
   $('qBusca').blur();
 });
 async function busca() {
@@ -1001,8 +1002,8 @@ function desenhaBusca() {
   const procurando = buscaTexto.length >= 2 || comIA;
   const ex = $('explorar');
   if (ex) { ex.hidden = procurando; if (!procurando) desenhaExplorar(); }
-  // A resposta do assistente fica no lugar da busca por nome.
-  if (!procurando || comIA) res.innerHTML = '';
+  // A conversa com o assistente fica em cima; a busca por nome, se houver texto, embaixo.
+  if (buscaTexto.length < 2) res.innerHTML = '';
   else if (buscaEstado === 'buscando' && !buscaRes) res.innerHTML = '<p class="nada">Procurando…</p>';
   else if (buscaEstado === 'erro') res.innerHTML = '<p class="nada">Não consegui buscar agora. Confira a internet.</p>';
   else if (buscaRes && !buscaRes.length) res.innerHTML = `<p class="nada">Não achei nada com “${esc(buscaTexto)}”. Tente o nome em inglês ou o original.</p>`;
@@ -1036,7 +1037,13 @@ $('resBusca').addEventListener('keydown', e => { if (e.key === 'Enter' && e.targ
 // memória ("adoramos esse, queremos mais desse diretor") e ações ("põe na lista da Carol",
 // "toca o primeiro", "continua o filme francês").
 const ICO_IA = '<svg class="icoia" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 2.5l1.9 5.6 5.6 1.9-5.6 1.9L10 17.5l-1.9-5.6L2.5 10l5.6-1.9z"/><path d="M18.5 13.5l1 2.9 2.9 1-2.9 1-1 2.9-1-2.9-2.9-1 2.9-1z"/></svg>';
-let iaConversa = null;
+// A conversa da busca com o assistente: as últimas trocas vão junto a cada pergunta.
+let iaChat = [];
+const IA_TROCAS = 12;
+const historicoIA = () => iaChat.filter(t => t.texto != null).slice(-IA_TROCAS).flatMap(t => [
+  { role: 'user', parts: [{ text: t.pergunta }] },
+  { role: 'model', parts: [{ text: JSON.stringify({ texto: t.texto, titulos: t.itens.map(s => ({ titulo: s.x.titulo, ano: s.x.ano || null })) }) }] }
+]);
 const hojeISO = () => { const d = new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 const palavras = t => String(t || '').trim().split(/\s+/).filter(Boolean).length;
 
@@ -1063,7 +1070,8 @@ async function modelosIA() {
   return lista;
 }
 
-async function geminiTexto(sistema, mensagem, interno) {
+// historico: as trocas anteriores da conversa, já no formato do Gemini ({role: 'user'|'model', parts}).
+async function geminiTexto(sistema, mensagem, interno, historico = []) {
   iaErro = 'modelo';
   const fim = Date.now() + 70000, caidos = new Set(), espera = ms => new Promise(r => setTimeout(r, ms));
   // Duas voltas: se todos estiverem sobrecarregados (503), espera um pouco e tenta de novo uma vez.
@@ -1072,11 +1080,11 @@ async function geminiTexto(sistema, mensagem, interno) {
     for (const [modelo, pensar, pesquisar] of await modelosIA()) {
       if ((interno || volta) && pesquisar) continue;
       if (caidos.has(modelo) || Date.now() > fim) continue;
-      const config = { maxOutputTokens: 4000 };
+      const config = { maxOutputTokens: 8000 };
       // A busca do Google não anda junto com o modo "só JSON": aí o JSON vem no texto.
       if (!pesquisar) config.responseMimeType = 'application/json';
       if (pensar) config.thinkingConfig = { thinkingLevel: pensar };
-      const corpo = { system_instruction: { parts: [{ text: sistema }] }, contents: [{ role: 'user', parts: [{ text: mensagem }] }], generationConfig: config };
+      const corpo = { system_instruction: { parts: [{ text: sistema }] }, contents: [...historico, { role: 'user', parts: [{ text: mensagem }] }], generationConfig: config };
       if (pesquisar) corpo.tools = [{ google_search: {} }];
       const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), Math.min(pesquisar ? 35000 : 25000, Math.max(5000, fim - Date.now())));
       let resp;
@@ -1143,7 +1151,8 @@ async function iaMudarMemoria(lembrar, esquecer) {
 
 // interno: a fileira "O Pipoca acha que vocês vão curtir" (sem conversa, sem ações, sem pesquisa).
 // ficha: o título da ficha aberta, para perguntas sobre ele ("vale a pena?", "precisa ver o primeiro?").
-async function perguntarIA(pedido, interno = false, ficha = null) {
+// conversa: manda o histórico da conversa da busca (as últimas trocas) junto.
+async function perguntarIA(pedido, interno = false, ficha = null, conversa = false) {
   if (!IA_CHAVE) return null;
   const rows = [...marc.values()];
   const ano = r => r.ano ? ` (${r.ano})` : '';
@@ -1163,10 +1172,14 @@ async function perguntarIA(pedido, interno = false, ficha = null) {
   const vendoAgora = (nuvioNuvem || continuarCopia() || []).slice(0, 8);
   const vendo = vendoAgora.map((c, i) => `[${i}] ${c.nome}${c.ep ? ' (' + c.ep + ')' : ''}`);
   const sistema = `Você é o Pipoca, o assistente de filmes e séries de uma casa (eles falam português do Brasil e moram no Reino Unido). ` +
-    `Você recebe um pedido ou uma pergunta e o gosto de cada pessoa. Seja um assistente de cinema livre e esperto: ` +
-    `responda perguntas (quem dirigiu, se vale a pena, curiosidades, em que ordem ver uma franquia, o que combina com o ` +
-    `momento) e monte listas. Quando a pessoa pede uma quantidade ("10 filmes", "os 20 melhores"), traga exatamente essa ` +
-    `quantidade, até 20. Sem quantidade pedida, traga de 6 a 8. Para listas objetivas (os mais aclamados, os premiados, uma ` +
+    `Você conversa com eles como um amigo que entende muito de cinema: responda do jeito que a pergunta pedir, curto ou ` +
+    `longo, com listas no texto quando ajudar (quem dirigiu, se vale a pena, curiosidades, os mais aclamados, os 100% no ` +
+    `Rotten Tomatoes, em que ordem ver uma franquia, o que combina com o momento). É uma conversa: use o que já foi dito ` +
+    `antes nela. Ponha títulos em "titulos" (eles viram capas na tela) quando a pessoa pede uma lista, sugestões ou as ` +
+    `capas, ou quando mostrar os títulos ajuda; se ela só está conversando ou perguntando algo, deixe "titulos" vazio. ` +
+    `Quando ela pedir uma quantidade ("10 filmes", "os 40 melhores"), traga exatamente essa quantidade, até 60. Sem ` +
+    `quantidade, traga de 6 a 10. Se pedir "a lista" ou "as capas" de algo que você acabou de falar, traga todos os ` +
+    `títulos que você citou. Com capas na tela, o texto não precisa repetir a lista inteira. Para listas objetivas (os mais aclamados, os premiados, uma ` +
     `franquia, um diretor), siga o pedido ao pé da letra, mesmo com títulos que a casa já viu. Para sugestões do que ver ` +
     `agora, use o gosto de quem vai assistir: as notas de 1 a 5 e o que viram juntos pelo Pipoca contam mais, e evite o ` +
     `que alguém já viu ou não quer, a não ser que peçam para rever. Só títulos que existem de verdade. Se for só uma ` +
@@ -1187,29 +1200,31 @@ async function perguntarIA(pedido, interno = false, ficha = null) {
     `{"tipo": "abrir", "item": 0} para abrir a ficha. Para continuar algo que estavam vendo ("continua o filme francês ` +
     `que eu via com a Carol"), use {"tipo": "continuar", "vendo": 0} com o número da lista "Vendo agora". ` +
     `Responda somente com JSON, neste formato: ` +
-    `{"frase": "a resposta, simpática e direta: uma frase para uma lista, até 4 frases para uma pergunta", ` +
+    `{"texto": "a sua resposta, em texto livre, do tamanho que a pergunta pedir (pode ter quebras de linha)", ` +
     `"titulos": [{"titulo": "título original", "ano": 2014, "tipo": "filme" ou "serie", ` +
-    `"motivo": "por que está na lista, em até 12 palavras"}], "lembrar": [], "esquecer": [], "acoes": []}`;
-  const antes = interno || !iaConversa ? '' : `Pergunta anterior: ${iaConversa.pedido}\nSua resposta: ${iaConversa.resposta} Títulos: ${iaConversa.titulos.join('; ')}\n(Se o pedido novo continuar essa conversa, use isso.)\n\n`;
-  const mensagem = `${antes}Quem vai assistir: ${grupo().map(nome).join(', ')}.\n` +
+    `"motivo": "por que está na lista, em até 12 palavras"}], "lembrar": [], "esquecer": [], "acoes": []}\n\n` +
+    // O contexto da casa vai aqui (e não em cada mensagem), para a conversa não repetir tudo a cada troca.
+    `Quem vai assistir: ${grupo().map(nome).join(', ')}.\n` +
     `Anotações sobre a casa: ${iaMemoria.length ? iaMemoria.join(' | ') : 'nenhuma ainda'}.\n` +
     `Último que viram pelo Pipoca: ${ultimo || 'nenhum ainda'}.\n` +
     `Vendo agora (para continuar): ${vendo.length ? vendo.join('; ') : 'nada'}.\n` +
-    `Viram juntos pelo Pipoca: ${juntos.join('; ')}.\nGosto da casa:\n${gosto.join('\n')}\n\n` +
-    (ficha ? `Ficha aberta: ${ficha}\n` : '') + `Pedido: ${pedido}`;
-  const texto = await geminiTexto(sistema, mensagem, interno);
+    `Viram juntos pelo Pipoca: ${juntos.join('; ')}.\nGosto da casa:\n${gosto.join('\n')}`;
+  const mensagem = (ficha ? `Ficha aberta: ${ficha}\n` : '') + pedido;
+  const texto = await geminiTexto(sistema, mensagem, interno, conversa && !interno ? historicoIA() : []);
   if (!texto) return null;
   const a = texto.indexOf('{'), b = texto.lastIndexOf('}');
   if (a < 0 || b <= a) return null;
   let lido; try { lido = JSON.parse(texto.slice(a, b + 1)); } catch (e) { iaErro = 'formato'; return null; }
-  const pedidos = (Array.isArray(lido.titulos) ? lido.titulos : []).slice(0, 20);
-  const achados = await Promise.all(pedidos.map(item => iaAcharNoTMDB(item).catch(() => null)));
+  // Os títulos no TMDB, de 8 em 8 (até 60), para não travar.
+  const pedidos = (Array.isArray(lido.titulos) ? lido.titulos : []).slice(0, 60);
+  const achados = [];
+  for (let i = 0; i < pedidos.length; i += 8)
+    achados.push(...await Promise.all(pedidos.slice(i, i + 8).map(item => iaAcharNoTMDB(item).catch(() => null))));
   const itens = [], ja = new Set();
   for (const s of achados) if (s && !ja.has(chave(s.x))) { ja.add(chave(s.x)); itens.push(s); }
-  const frase = String(lido.frase || '');
+  const frase = String(lido.texto ?? lido.frase ?? '').trim();
   if (!itens.length && !frase) return null;
   if (interno) return { pedido, frase, itens, acoes: [] };
-  iaConversa = { pedido, resposta: frase, titulos: itens.map(s => s.x.titulo) };
   const lembrar = Array.isArray(lido.lembrar) ? lido.lembrar : [], esquecer = Array.isArray(lido.esquecer) ? lido.esquecer : [];
   if (lembrar.length || esquecer.length) await iaMudarMemoria(lembrar, esquecer);
   const acoes = [];
@@ -1228,7 +1243,7 @@ async function perguntarIA(pedido, interno = false, ficha = null) {
       if (ids.length) acoes.push({ tipo: 'quero', x: s.x, ids });
     } else if (tipoA === 'tocar' || tipoA === 'abrir') acoes.push({ tipo: tipoA, x: s.x });
   }
-  return { pedido, frase, itens, acoes };
+  return { pedido, frase, texto: frase, itens, acoes };
 }
 
 // Põe no "Quero ver" de outra pessoa (a de quem está escolhendo vai pelo caminho normal).
@@ -1253,34 +1268,54 @@ function iaExecutar(acoes) {
 }
 
 // Na busca: a resposta do assistente fica no lugar da busca por nome.
-let ia = null, iaPerguntando = false, iaFalhou = false, iaVez = 0;
+let iaPerguntando = false, iaVez = 0;
+const iaTemConversa = () => iaChat.length > 0;
 async function perguntarNaBusca(pedido) {
   pedido = String(pedido || '').trim();
   if (!pedido) return;
   if (!IA_CHAVE) { toast(DEMO ? 'O assistente não funciona no modo demonstração.' : 'Para perguntar, coloque a chave do Gemini em Perfis.'); return; }
-  if (ia && ia.pedido === pedido) return;
+  if (iaPerguntando) return;
+  const ultima = iaChat[iaChat.length - 1];
+  if (ultima && ultima.pergunta === pedido && ultima.texto != null) return;
   const vez = ++iaVez;
-  iaPerguntando = true; iaFalhou = false; ia = null; desenhaBusca();
-  const r = await perguntarIA(pedido).catch(() => null);
+  // O campo fica livre para a próxima mensagem; a pergunta vira uma bolha.
+  const q = $('qBusca'); if (q.value.trim() === pedido) q.value = '';
+  clearTimeout(busca.t); buscaTexto = ''; buscaRes = null; buscaEstado = '';
+  const troca = { pergunta: pedido, texto: null, itens: [], erro: '' };
+  iaChat.push(troca);
+  iaPerguntando = true; desenhaBusca(); rolaConversa();
+  const r = await perguntarIA(pedido, false, null, true).catch(() => null);
   if (vez !== iaVez) return;
-  iaPerguntando = false; ia = r; iaFalhou = !r; desenhaBusca();
+  iaPerguntando = false;
+  if (r) { troca.texto = r.texto ?? r.frase; troca.itens = r.itens; } else troca.erro = textoErroIA();
+  iaChat = iaChat.slice(-40);
+  desenhaBusca(); rolaConversa();
   if (r && r.acoes.length) iaExecutar(r.acoes);
 }
-function iaLimpa() { iaVez++; ia = null; iaPerguntando = false; iaFalhou = false; }
+function iaLimpa() { iaVez++; iaChat = []; iaPerguntando = false; }
+function rolaConversa() {
+  const ultima = document.querySelector('#resIA .bolha.eu:last-of-type');
+  ultima?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+}
 function desenhaIA() {
   const el = $('resIA'); if (!el) return false;
-  if (iaPerguntando) { el.innerHTML = `<p class="iapensa">${ICO_IA}Pensando…</p>`; return true; }
-  if (iaFalhou) { el.innerHTML = `<p class="nada">${esc(textoErroIA())}</p>`; return true; }
-  if (!ia) { el.innerHTML = ''; return false; }
-  el.innerHTML = `<p class="iafrase">${ICO_IA}<span>${esc(ia.frase)}</span></p>` + (ia.itens.length
-    ? `<div class="grade">${ia.itens.map((s, n) => `<button class="pc" data-ia="${n}"><span class="th">${capaHTML(s.x, 'w185')}</span><b>${esc(s.x.titulo)}</b><small>${esc(s.motivo || [s.x.ano, tipo(s.x)].filter(Boolean).join(' · '))}</small></button>`).join('')}</div>` : '');
+  if (!iaChat.length) { el.innerHTML = ''; return false; }
+  el.innerHTML = `<div class="iaTopo">${ICO_IA}<span>Conversa com o Pipoca</span><button class="chip" id="iaNova">Nova conversa</button></div>` +
+    iaChat.map((t, i) => `<div class="bolha eu">${esc(t.pergunta)}</div>` + (
+      t.texto != null
+        ? `<div class="bolha pipoca">${ICO_IA}<span class="txt">${esc(t.texto)}</span></div>` + (t.itens.length
+          ? `<div class="grade iagrade">${t.itens.map((s, n) => `<button class="pc" data-ia="${i}:${n}"><span class="th">${capaHTML(s.x, 'w185')}</span><b>${esc(s.x.titulo)}</b><small>${esc(s.motivo || [s.x.ano, tipo(s.x)].filter(Boolean).join(' · '))}</small></button>`).join('')}</div>` : '')
+        : t.erro ? `<div class="bolha pipoca erro">${esc(t.erro)}</div>`
+        : `<p class="iapensa">${ICO_IA}Pensando…</p>`)).join('');
   return true;
 }
 $('resIA').addEventListener('click', e => {
-  const b = e.target.closest('[data-ia]'); if (!b || !ia) return;
-  const s = ia.itens[+b.dataset.ia]; if (s) abreFicha({ ...s.x });
+  if (e.target.closest('#iaNova')) { iaLimpa(); desenhaBusca(); $('qBusca').focus(); return; }
+  const b = e.target.closest('[data-ia]'); if (!b) return;
+  const [i, n] = b.dataset.ia.split(':').map(Number);
+  const s = iaChat[i]?.itens[n]; if (s) abreFicha({ ...s.x });
 });
-$('bPerguntar').addEventListener('click', e => { e.preventDefault(); perguntarNaBusca($('qBusca').value); $('qBusca').blur(); });
+$('bPerguntar').addEventListener('click', e => { e.preventDefault(); clearTimeout(perguntarNaBusca.t); perguntarNaBusca($('qBusca').value); $('qBusca').blur(); });
 $('perguntarTopo').addEventListener('click', () => {
   vaiPara('buscar');
   const q = $('qBusca');
@@ -2267,7 +2302,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612291251';
+const VERSAO = '202612291320';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;
