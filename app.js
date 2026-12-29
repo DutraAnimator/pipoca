@@ -586,7 +586,7 @@ function abreFicha(x, voltando = false) {
       <a class="trailer" id="fTrailer" href="${yt}" target="_blank" rel="noopener"><svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M8 5v14l11-7z"/></svg>Ver trailer no YouTube</a>
       ${trilhaHTML(x)}
       <div class="acoes"><button class="v" data-a="visto" aria-pressed="${meu?.status === 'visto'}">Já vi</button><button class="q" data-a="quero" aria-pressed="${meu?.status === 'quero'}">Quero ver</button><button class="f" data-a="fora" aria-pressed="${meu?.status === 'fora'}">Sem interesse</button></div>
-      <p class="chipsFicha">${meu?.status === 'quero' ? `<button class="chip" id="meuProx" aria-pressed="${proximos[eu] === x.midia + '|' + x.id}" style="${proximos[eu] === x.midia + '|' + x.id ? '' : 'color:var(--star)'}">${proximos[eu] === x.midia + '|' + x.id ? '⭐ É o seu próximo na TV' : '⭐ Meu próximo'}</button>` : ''}${meu?.status === 'visto' ? `<button class="chip" id="mudaNota" style="color:var(--star)">${meu.nota ? 'Sua nota: ' + meu.nota + ' de 5' + (reveria(eu, kx(x)) ? ' · veria de novo' : '') + '. Mudar' : reveria(eu, kx(x)) ? 'Veria de novo. Dar uma nota' : 'Dar uma nota'}</button>` : ''}<button class="perguntar" id="fPerguntar">${ICO_IA}Perguntar</button></p>
+      <p class="chipsFicha">${meu?.status === 'quero' ? `<button class="chip" id="meuProx" aria-pressed="${proximos[eu] === x.midia + '|' + x.id}" style="${proximos[eu] === x.midia + '|' + x.id ? '' : 'color:var(--star)'}">${proximos[eu] === x.midia + '|' + x.id ? '⭐ É o seu próximo na TV' : '⭐ Meu próximo'}</button>` : ''}${meu?.status === 'visto' ? `<button class="chip" id="mudaNota" style="color:var(--star)">${meu.nota ? 'Sua nota: ' + meu.nota + ' de 5' + (reveria(eu, kx(x)) ? ' · veria de novo' : '') + '. Mudar' : reveria(eu, kx(x)) ? 'Veria de novo. Dar uma nota' : 'Dar uma nota'}</button>` : ''}</p>
       <div id="fIA" class="fichaIA" hidden></div>
       <p class="nacasa">${linhaCasa(x)}</p>
       <div id="fEps"></div>
@@ -600,7 +600,7 @@ function abreFicha(x, voltando = false) {
   });
   if ($('fVolta')) $('fVolta').onclick = voltaTela;
   const mn = $('mudaNota'); if (mn) mn.onclick = () => abreNota(x);
-  $('fPerguntar').onclick = () => abrePerguntaFicha(x);
+  montaPerguntaFicha(x);
   const mp = $('meuProx'); if (mp) mp.onclick = async () => {
     const v = x.midia + '|' + x.id;
     try {
@@ -624,19 +624,23 @@ function abreFicha(x, voltando = false) {
 const ICO_MIC = '<svg class="icoia" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
 // "Perguntar" na ficha: o mesmo assistente da busca, com a mesma conversa (continua dela) e o
 // microfone do modo ao vivo. As perguntas sem nome falam deste título.
-function abrePerguntaFicha(x) {
+function montaPerguntaFicha(x) {
   const box = $('fIA'); if (!box) return;
-  if (!IA_CHAVE) { toast(DEMO ? 'O assistente não funciona no modo demonstração.' : 'Para perguntar, coloque a chave do Gemini em Perfis.'); return; }
-  if (!box.hidden) { box.hidden = true; box.innerHTML = ''; iaFoco = null; return; }
+  if (!IA_CHAVE) { box.hidden = true; return; }
   box.hidden = false;
   const sobre = [x.orig && x.orig !== x.titulo ? `${x.titulo} (${x.orig})` : x.titulo, tipo(x), x.ano ? 'de ' + x.ano : ''].filter(Boolean).join(', ');
   iaFoco = { k: chave(x), sobre };
-  box.innerHTML = `<div id="fIAr" class="ia fichaConversa"></div><form id="fIAf"><input id="fIAq" type="text" enterkeyhint="send" autocomplete="off" placeholder="Vale a pena? Precisa ver o primeiro?" aria-label="Pergunta sobre ${esc(x.titulo)}"><button class="perguntar mic" id="fIAmic" type="button" aria-label="Conversar ao vivo com o Pipoca" title="Ao vivo">${ICO_MIC}</button><button class="perguntar mic" type="submit" aria-label="Perguntar">${ICO_IA}</button></form>`;
-  $('fIAf').onsubmit = e => { e.preventDefault(); perguntarNaBusca($('fIAq').value, true); };
-  $('fIAmic').onclick = () => abreAoVivo();
-  $('fIAr').addEventListener('click', iaClique);
-  desenhaIA();
-  $('fIAq').focus();
+  // Só a barra para escrever e o microfone; a conversa aparece embaixo quando perguntam.
+  box.innerHTML = `<form id="fIAf" class="busca fichaBusca">${ICO_IA}<input id="fIAq" type="text" enterkeyhint="send" autocomplete="off" placeholder="Pergunte ao Pipoca sobre ${x.midia === 'tv' ? 'esta série' : 'este filme'}" aria-label="Pergunta sobre ${esc(x.titulo)}"><button class="perguntar mic" id="fIAmic" type="button" aria-label="Conversar ao vivo com o Pipoca" title="Ao vivo">${ICO_MIC}</button></form>`;
+  const ativa = () => {
+    if ($('fIAr')) return;
+    box.insertAdjacentHTML('beforeend', '<div id="fIAr" class="ia fichaConversa"></div>');
+    $('fIAr').addEventListener('click', iaClique);
+  };
+  $('fIAf').onsubmit = e => { e.preventDefault(); if (!$('fIAq').value.trim()) return; ativa(); perguntarNaBusca($('fIAq').value, true); };
+  $('fIAmic').onclick = () => { ativa(); abreAoVivo(); };
+  // A conversa ao vivo que já estava aberta continua aparecendo aqui.
+  if (aoVivo) { ativa(); desenhaIA(); }
 }
 async function carregaDetalhes(x) {
   const k = chave(x);
@@ -1209,7 +1213,10 @@ async function perguntarIA(pedido, interno = false, ficha = null, conversa = fal
     `"esquecer" o texto exato da anotação. Não anote o que já está nas anotações. Você também pode agir, mas só quando ` +
     `pedirem: "acoes" com {"tipo": "quero", "item": 0, "quem": ["Carol"]} para pôr o título número 0 da sua lista no ` +
     `Quero ver de alguém (sem "quem", de quem está escolhendo), {"tipo": "tocar", "item": 0} para dar play e ` +
-    `{"tipo": "abrir", "item": 0} para abrir a ficha. Para continuar algo que estavam vendo ("continua o filme francês ` +
+    `{"tipo": "abrir", "item": 0} para abrir a ficha. Para marcar como já visto, com a nota de 1 a 5 se disserem ` +
+    `("já vi esses, dá 5 pra todos"), use {"tipo": "visto", "item": 0, "nota": 5, "quem": ["Dutra"]} (um por título; sem ` +
+    `"nota" fica sem nota) e, para "não tenho interesse", {"tipo": "fora", "item": 0}. O título da ação precisa estar em ` +
+    `"titulos". Para continuar algo que estavam vendo ("continua o filme francês ` +
     `que eu via com a Carol"), use {"tipo": "continuar", "vendo": 0} com o número da lista "Vendo agora". ` +
     `Responda somente com JSON, neste formato: ` +
     `{"texto": "a sua resposta, em texto livre, do tamanho que a pergunta pedir (pode ter quebras de linha)", ` +
@@ -1249,11 +1256,38 @@ async function perguntarIA(pedido, interno = false, ficha = null, conversa = fal
       const nomes = Array.isArray(ac.quem) ? ac.quem.map(n => String(n).toLowerCase()) : [];
       const ids = nomes.length ? perfis.filter(p => nomes.some(n => n.split(' ')[0] === p.nome.toLowerCase().split(' ')[0])).map(p => p.id) : grupo();
       if (ids.length) acoes.push({ tipo: 'quero', x: s.x, ids });
+    } else if (tipoA === 'visto' || tipoA === 'fora') {
+      const ids = iaQuem(ac.quem);
+      if (ids.length) acoes.push({ tipo: tipoA, x: s.x, ids, nota: Number(ac.nota) || null });
     } else if (tipoA === 'tocar' || tipoA === 'abrir') acoes.push({ tipo: tipoA, x: s.x });
   }
   return { pedido, frase, texto: frase, itens, acoes };
 }
 
+// Os perfis citados pelo nome ("Carol", "eu e o Gabriel" vira ["Dutra", "Gabriel"]); sem nome, quem está escolhendo.
+function iaQuem(quem) {
+  const nomes = Array.isArray(quem) ? quem.map(n => String(n).toLowerCase()) : [];
+  return nomes.length ? perfis.filter(p => nomes.some(n => n.split(' ')[0] === p.nome.toLowerCase().split(' ')[0])).map(p => p.id) : grupo();
+}
+// Marca como já visto (com a nota de 1 a 5, se disseram) ou sem interesse, para quem pediram.
+function iaMarcar(x, pid, status, nota) {
+  const antiga = mk(pid, x);
+  let n = null;
+  if (status === 'visto') n = nota >= 1 && nota <= 5 ? Math.round(nota) : antiga?.status === 'visto' ? antiga.nota ?? null : null;
+  const row = { perfil: pid, midia: x.midia, tmdb_id: x.id, status, nota: n, titulo: x.titulo, poster: x.poster, ano: x.ano, generos: x.generos, lingua: x.lingua || null, atualizado: new Date().toISOString() };
+  marc.set(kRow(row), row);
+  B.gravar(row).catch(falhou);
+  if (pid !== eu) return;
+  const k = chave(x);
+  fila = fila.filter(y => chave(y) !== k);
+  if (status !== 'visto' && rever[eu]?.has(k)) mudaRever(x, false);
+  assinatura = '';
+  desenhaDeck();
+  if (fila.length < 5) encher();
+  if (aba !== 'descobrir') desenhaAba();
+  // Com a ficha desse título aberta, os botões dela já mostram a marca nova.
+  if (fichaAtual && chave(fichaAtual) === k) $('sheet').querySelectorAll('[data-a]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.a === status)));
+}
 // Põe no "Quero ver" de outra pessoa (a de quem está escolhendo vai pelo caminho normal).
 function iaQuero(x, pid) {
   if (pid === eu) { if (!minha(x)) agir(x, 'quero', false); return; }
@@ -1263,8 +1297,17 @@ function iaQuero(x, pid) {
   B.gravar(row).catch(falhou);
 }
 function iaExecutar(acoes) {
+  // As marcas (já visto, sem interesse) saem num aviso só, mesmo quando são vários títulos.
+  const marcados = []; let marcadosComo = '';
+  const avisa = () => { if (marcados.length) toast(`${marcadosComo}: ${marcados.join(', ')}.`); };
   for (const a of acoes) {
     if (a.tipo === 'quero') { a.ids.forEach(pid => iaQuero(a.x, pid)); toast(`${a.x.titulo} foi para a lista de ${a.ids.map(nome).join(' e ')}.`); }
+    else if (a.tipo === 'visto' || a.tipo === 'fora') {
+      a.ids.forEach(pid => iaMarcar(a.x, pid, a.tipo, a.nota));
+      const n = a.tipo === 'visto' && a.nota >= 1 && a.nota <= 5 ? ` (${Math.round(a.nota)} de 5)` : '';
+      marcados.push(`${a.x.titulo}${n}`);
+      marcadosComo = `${a.tipo === 'visto' ? 'Já visto' : 'Sem interesse'} para ${a.ids.map(nome).join(' e ')}`;
+    }
     else if (a.tipo === 'abrir') abreFicha({ ...a.x });
     else if (a.tipo === 'tocar') {
       // Série: a ficha, que já sabe o episódio certo. Filme: direto no play.
@@ -1273,6 +1316,7 @@ function iaExecutar(acoes) {
       return;
     } else if (a.tipo === 'continuar') { location.href = a.link; return; }
   }
+  avisa();
 }
 
 // Na busca: a resposta do assistente fica no lugar da busca por nome.
@@ -1385,8 +1429,9 @@ const LIVE_FUNCOES = [{
   parameters: { type: 'OBJECT', properties: { lembrar: { type: 'ARRAY', items: { type: 'STRING' } }, esquecer: { type: 'ARRAY', items: { type: 'STRING' } } } }
 }, {
   name: 'agir',
-  description: 'Faz algo no Pipoca, só quando pedirem: "quero" põe o título no Quero ver de alguém (sem "quem", de quem está escolhendo); "abrir" abre a ficha; "tocar" dá play; "continuar" continua o número da lista "Vendo agora".',
-  parameters: { type: 'OBJECT', properties: { acao: { type: 'STRING', enum: ['quero', 'abrir', 'tocar', 'continuar'] },
+  description: 'Faz algo no Pipoca, só quando pedirem, um título por chamada: "quero" põe o título no Quero ver de alguém; "visto" marca como já visto, com "nota" de 1 a 5 se disserem; "fora" marca como sem interesse (sem "quem", vale para quem está escolhendo); "abrir" abre a ficha; "tocar" dá play; "continuar" continua o número da lista "Vendo agora". Responde ok: true quando deu certo.',
+  parameters: { type: 'OBJECT', properties: { acao: { type: 'STRING', enum: ['quero', 'visto', 'fora', 'abrir', 'tocar', 'continuar'] },
+    nota: { type: 'INTEGER', description: 'de 1 a 5, só com "visto"' },
     titulo: { type: 'STRING' }, ano: { type: 'INTEGER' }, tipo: { type: 'STRING', enum: ['filme', 'serie'] },
     quem: { type: 'ARRAY', items: { type: 'STRING' } }, vendo: { type: 'INTEGER' } }, required: ['acao'] }
 }];
@@ -1407,9 +1452,11 @@ function liveSistema(contexto) {
     `diga alguns e mostre o resto na tela. Sempre que citar, recomendar ou listar títulos, chame mostrar_titulos com eles (pode ` +
     `ser muitos, até 60), para as capas aparecerem. Para listas objetivas (os mais aclamados, os 100% no Rotten Tomatoes), siga ` +
     `o pedido ao pé da letra; para sugestões do que ver agora, use o gosto de quem vai assistir e evite o que alguém já viu ou não ` +
-    `quer. Só títulos que existem de verdade. Para coisas recentes (lançamentos, notas, prêmios), pesquise no Google; hoje é ${hojeISO()}. ` +
+    `quer. Só títulos que existem de verdade: chame mostrar_titulos antes ou junto de falar deles, e o que ele disser que não ` +
+    `existe no catálogo, não cite. Para coisas recentes (lançamentos, notas, prêmios), pesquise no Google; hoje é ${hojeISO()}. ` +
     `Quando contarem algo que vale para as próximas vezes, chame anotar_na_memoria. Só chame agir quando pedirem para pôr na ` +
-    `lista, abrir, dar play ou continuar algo. "Esse filme", sem nome, é o último que viram pelo Pipoca.\n\n${contexto}${liveHistorico()}`;
+    `lista, marcar como visto (com nota) ou sem interesse, abrir, dar play ou continuar algo; para vários títulos, uma chamada ` +
+    `para cada. Nunca diga que fez algo antes de agir responder ok: true; se não der certo, diga que não conseguiu. "Esse filme", sem nome, é o último que viram pelo Pipoca.\n\n${contexto}${liveHistorico()}`;
 }
 
 function liveB64(bytes) {
@@ -1595,7 +1642,10 @@ async function liveFuncao(sessao, nomeF, args) {
       const t = sessao.troca && !sessao.troca.fechada ? sessao.troca : (iaChat.push(sessao.troca = { pergunta: '', texto: '', itens: [], vivo: true }), sessao.troca);
       const ja = new Set(t.itens.map(s => chave(s.x)));
       for (const s of achados) if (s && !ja.has(chave(s.x))) { ja.add(chave(s.x)); t.itens.push(s); }
-      return { mostrados: achados.filter(Boolean).length };
+      // Os que não existem no catálogo voltam para ele, para não falar de filme inventado.
+      const naoAchados = pedidos.filter((_, i) => !achados[i]).map(it => it.titulo);
+      return naoAchados.length ? { mostrados: achados.filter(Boolean).length, nao_existem_no_catalogo: naoAchados,
+        aviso: 'Esses títulos não existem no catálogo: não fale deles e, se já falou, corrija.' } : { mostrados: achados.filter(Boolean).length };
     }
     if (nomeF === 'anotar_na_memoria') {
       await iaMudarMemoria(Array.isArray(args.lembrar) ? args.lembrar : [], Array.isArray(args.esquecer) ? args.esquecer : []);
@@ -1615,6 +1665,12 @@ async function liveFuncao(sessao, nomeF, args) {
         const ids = nomes.length ? perfis.filter(p => nomes.some(n => n.split(' ')[0] === p.nome.toLowerCase().split(' ')[0])).map(p => p.id) : grupo();
         iaExecutar([{ tipo: 'quero', x: s.x, ids }]);
         return { ok: true, quem: ids.map(nome) };
+      }
+      if (args.acao === 'visto' || args.acao === 'fora') {
+        const ids = iaQuem(args.quem);
+        if (!ids.length) return { ok: false, motivo: 'não achei essa pessoa' };
+        iaExecutar([{ tipo: args.acao, x: s.x, ids, nota: Number(args.nota) || null }]);
+        return { ok: true, titulo: s.x.titulo, ano: s.x.ano, quem: ids.map(nome), nota: args.acao === 'visto' ? Number(args.nota) || null : null };
       }
       setTimeout(() => { encerraAoVivo(); iaExecutar([{ tipo: args.acao, x: s.x }]); }, 1500);
       return { ok: true };
@@ -2628,7 +2684,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612291342';
+const VERSAO = '202612291352';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;
