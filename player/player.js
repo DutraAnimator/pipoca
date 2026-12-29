@@ -259,6 +259,54 @@ function fase(i, oQue) {
 
 // Uma fonte que demora demais, ou que a pessoa manda pular, dá lugar à próxima.
 const PRAZO_FONTE = 45000;
+
+/**
+ * As três melhores fontes abertas juntas: a melhor que começar a mandar o filme vai para a frente,
+ * em vez de esperar uma por uma (uma fonte da Usenet pode demorar para mandar o primeiro pedaço,
+ * ou não mandar). A primeira da lista ganha três segundos a mais. Se o navegador não deixar testar
+ * (CORS), segue na ordem de sempre, sem esperar.
+ */
+async function corridaDeFontes() {
+  const n = Math.min(3, fontes.length);
+  if (n < 2) return;
+  const ctrl = Array.from({ length: n }, () => new AbortController());
+  const res = new Array(n).fill(null);
+  const testa = async (i) => {
+    try {
+      const r = await fetch(fontes[i].url, { headers: { Range: 'bytes=0-65535' }, signal: ctrl[i].signal, cache: 'no-store' });
+      if (!r.ok || !r.body) { res[i] = false; return; }
+      const leitor = r.body.getReader();
+      const { value } = await leitor.read();
+      leitor.cancel().catch(() => {});
+      res[i] = !!(value && value.length);
+    } catch (e) {
+      if (e?.name !== 'AbortError') res[i] = 'cors';
+    }
+  };
+  for (let i = 0; i < n; i += 1) testa(i);
+  const inicio = Date.now();
+  let primeiro = 0;
+  try {
+    while (Date.now() - inicio < 12000) {
+      await new Promise((r) => setTimeout(r, 200));
+      if (res[0] === true || res[0] === 'cors') return;
+      const j = res.findIndex((v) => v === true);
+      if (j > 0) {
+        primeiro = primeiro || Date.now();
+        const melhoresTentando = res.slice(0, j).some((v) => v === null);
+        if (!melhoresTentando || Date.now() - primeiro > 3000) {
+          const [f] = fontes.splice(j, 1);
+          fontes.unshift(f);
+          console.info('[Pipoca Player] corrida: a fonte', j + 1, 'respondeu primeiro');
+          return;
+        }
+      }
+      if (res.every((v) => v !== null)) return;
+    }
+  } finally {
+    ctrl.forEach((c) => c.abort());
+  }
+}
 let pularAtual = null;
 
 /** Tenta a fonte i e, se não começar, as seguintes (até 6 no total). */
@@ -1307,6 +1355,7 @@ async function comecar() {
     }
     status(`${fontes.length} fontes. Abrindo a melhor…`, { detalhe: inicioMs ? `Continuando de ${hora(inicioMs / 1000)}` : '' });
     acoesAbertura([['Pular esta fonte', () => pularAtual?.()], ['Ver as fontes', () => abrirPainel('fontes')], ['Voltar ao Pipoca', voltar]]);
+    await corridaDeFontes();
     await tocarAPartirDe(0, inicioMs / 1000);
   } catch (e) {
     console.error('[Pipoca Player]', e);
