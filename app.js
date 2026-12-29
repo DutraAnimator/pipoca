@@ -1415,7 +1415,8 @@ const resumoTitulo = x => ({ midia: x.midia, id: x.id, titulo: x.titulo, ano: x.
 async function mandaPraTV(pedido, aviso = true) {
   try {
     await B.gravarConfig('tv:pedido', JSON.stringify({ ...pedido, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), quando: new Date().toISOString() }));
-    if (aviso) toast(pedido.acao === 'tocar' ? `Mandei pra TV: ${pedido.titulo?.titulo || ''}${pedido.segundos ? ' (na cena)' : ''}.` : pedido.acao === 'abrir' ? `Abri na TV: ${pedido.titulo?.titulo || ''}.` : 'Mostrando na TV.');
+    const hms = v => `${Math.floor(v / 3600)}:${String(Math.floor(v % 3600 / 60)).padStart(2, '0')}:${String(Math.floor(v % 60)).padStart(2, '0')}`;
+    if (aviso) toast(pedido.acao === 'tocar' ? `Mandei pra TV: ${pedido.titulo?.titulo || ''}${pedido.segundos ? ' (a cena em ' + hms(pedido.segundos) + ')' : ''}.` : pedido.acao === 'abrir' ? `Abri na TV: ${pedido.titulo?.titulo || ''}.` : 'Mostrando na TV.');
     return true;
   } catch (e) { toast('Não consegui mandar pra TV agora.'); return false; }
 }
@@ -1438,14 +1439,30 @@ async function acharCena(x, imdb, t, e, cena, minuto) {
     if (!falas?.length) return estimativa;
     const mmss = v => `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, '0')}`;
     const texto = falas.map(f => `[${mmss(f.ini)}] ${f.texto.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ')}`).join('\n').slice(0, 200000);
-    const resp = await geminiTexto('Você acha cenas de filmes e séries pela legenda. Responda somente com JSON: {"segundos": 0, "certeza": "alta"}.',
+    const resp = await geminiTexto('Você acha cenas de filmes e séries pela legenda. Responda somente com JSON: ' +
+      '{"fala": "a primeira fala da cena, copiada exatamente da legenda", "tempo": "m:ss dessa fala", "antes": 0, "segundos": 0}. ' +
+      '"antes" é quantos segundos a cena começa antes dessa fala (0 se começa nela); "segundos" é o começo da cena.',
       `${x.titulo}${x.ano ? ' (' + x.ano + ')' : ''}${t && e ? `, temporada ${t}, episódio ${e}` : ''}. Cena pedida: ${cena}.` +
-      (minuto ? ` Pela memória, ela é por volta do minuto ${minuto}.` : '') +
-      `\nEm que segundo essa cena começa? Use as falas (e o que acontece entre elas) para achar o começo da cena; numa cena sem fala, ` +
-      `use as falas de antes e de depois. Legenda (minuto:segundo e fala):\n${texto}`, true);
+      (minuto ? ` Pela memória, ela é por volta do minuto ${minuto} (pode estar errado: confie na legenda).` : '') +
+      `\nAche na legenda onde essa cena acontece, pelas falas e pelo que se passa entre elas (nomes, lugares, o que dizem), e diga ` +
+      `a primeira fala dela. Numa cena sem fala, use a última fala antes dela e diga em "antes" um número negativo (segundos depois dessa fala). ` +
+      `Legenda (minuto:segundo e fala):\n${texto}`, true);
     const j = JSON.parse(resp.slice(resp.indexOf('{'), resp.lastIndexOf('}') + 1));
-    const seg = Number(j.segundos);
-    return Number.isFinite(seg) && seg > 0 ? Math.max(0, seg - 5) : estimativa;
+    // O tempo vem da própria legenda (a fala que ele citou), não de um número que ele chutou.
+    const limpa = v => String(v || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/<[^>]+>/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    const alvo = limpa(j.fala).slice(0, 40);
+    let seg = null;
+    if (alvo.length >= 4) {
+      const achadas = falas.filter(f => limpa(f.texto).includes(alvo));
+      if (achadas.length) {
+        const [mm, ss] = String(j.tempo || '').split(':').map(Number);
+        const perto = Number.isFinite(mm) && Number.isFinite(ss) ? mm * 60 + ss : null;
+        const f = perto == null ? achadas[0] : achadas.reduce((a, b) => Math.abs(b.ini - perto) < Math.abs(a.ini - perto) ? b : a);
+        seg = f.ini - (Number(j.antes) || 0);
+      }
+    }
+    if (seg == null) seg = Number(j.segundos);
+    return Number.isFinite(seg) && seg > 0 ? Math.max(0, seg - 4) : estimativa;
   } catch (err) { return estimativa; }
 }
 // Dar play (aqui ou na TV), numa cena quando pediram uma.
@@ -2919,7 +2936,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612291533';
+const VERSAO = '202612291620';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;
