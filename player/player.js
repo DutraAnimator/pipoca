@@ -748,8 +748,37 @@ $('bLegendas').addEventListener('click', () => abrirPainel('legendas'));
 $('bProximo').addEventListener('click', () => irParaProximo());
 video.addEventListener('click', () => {
   if (!$('painel').hidden) return fecharPainel();
+  const pausando = !video.paused;
   alternarPlay();
+  // Como no controle da TV: tocar no filme pausa e abre a roda com as funções em volta.
+  if (pausando) mostrarRoda();
 });
+
+// ---------- A roda (estilo game): as funções em volta do play, com o filme pausado.
+function mostrarRoda() {
+  if (!comecou || video.ended || !$('painel').hidden) return;
+  const roda = $('roda');
+  roda.querySelector('[data-f="inicio"]').hidden = serie;
+  roda.querySelector('[data-f="proximo"]').hidden = !serie;
+  roda.querySelector('[data-f="inicio"]').disabled = (video.currentTime || 0) < 30;
+  roda.hidden = false;
+}
+function esconderRoda() {
+  $('roda').hidden = true;
+}
+$('roda').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  esconderRoda();
+  if (!b) return; // tocar fora fecha a roda; o filme fica pausado
+  if (b.id === 'rodaPlay') return void video.play().catch(() => {});
+  const f = b.dataset.f;
+  if (f === 'inicio') {
+    video.currentTime = 0;
+    video.play().catch(() => {});
+  } else if (f === 'proximo') irParaProximo();
+  else abrirPainel(f);
+});
+video.addEventListener('play', esconderRoda);
 video.addEventListener('dblclick', telaCheia);
 
 function telaCheia() {
@@ -833,10 +862,13 @@ function secao(box, texto) {
 function abrirPainel(qual, { refazer = false } = {}) {
   if (!refazer && painelAberto === qual && !$('painel').hidden) return fecharPainel();
   painelAberto = qual;
+  esconderRoda();
   const box = $('painel');
   box.textContent = '';
   box.hidden = false;
-  if (qual === 'fontes') painelFontes(box);
+  if (qual === 'velocidade') painelVelocidade(box);
+  else if (qual === 'selos') painelSelos(box);
+  else if (qual === 'fontes') painelFontes(box);
   else if (qual === 'audio') painelAudio(box);
   else if (qual === 'legendas') painelLegendas(box);
   else if (qual === 'aparencia') painelAparencia(box);
@@ -852,6 +884,36 @@ function abrirPainel(qual, { refazer = false } = {}) {
   if (!refazer) box.querySelector('.opcao, .par button')?.focus?.({ preventScroll: true });
   desenharLegenda(true);
   mexeu();
+}
+
+function painelVelocidade(box) {
+  cabecalho(box, 'Velocidade');
+  for (const v of [0.75, 1, 1.25, 1.5, 2]) {
+    opcao(box, {
+      titulo: `${String(v).replace('.', ',')}x`,
+      detalhe: v === 1 ? 'Normal' : '',
+      atual: Math.abs((video.playbackRate || 1) - v) < 0.01,
+      aoEscolher: () => {
+        video.playbackRate = v;
+        fecharPainel();
+        aviso(`Velocidade ${String(v).replace('.', ',')}x`);
+      }
+    });
+  }
+}
+
+async function painelSelos(box) {
+  cabecalho(box, 'Selinhos');
+  let selos = [];
+  try {
+    selos = await calcularSelos();
+  } catch (_) {}
+  if (painelAberto !== 'selos') return;
+  for (const [texto, aceso] of selos) {
+    opcao(box, { titulo: texto, detalhe: aceso ? 'Funcionando neste aparelho' : 'O arquivo tem, mas este aparelho não mostra', atual: aceso, aoEscolher: () => {} });
+  }
+  const f = fontes[atual];
+  if (f) opcao(box, { titulo: 'Fonte', detalhe: [resumo(f), f._addon].filter(Boolean).join(' · '), aoEscolher: () => abrirPainel('fontes') });
 }
 
 function painelFontes(box) {

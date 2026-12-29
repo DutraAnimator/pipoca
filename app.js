@@ -930,7 +930,7 @@ function abreConvite(v, semPlay = false) {
     ${semPlay ? '<p class="erro">Neste aparelho o Nuvio não está conectado, então a visita ainda não consegue dar play. Abra o Pipoca Player uma vez aqui e toque em Convite de novo.</p>' : ''}
     <p style="margin:14px 0 8px">Mandar por</p>
     <div class="lin mandar"><a class="chip" href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">WhatsApp</a><a class="chip" href="sms:&body=${encodeURIComponent(msg)}">Mensagens</a><button class="chip" id="cCopia">Copiar link</button>${navigator.share ? '<button class="chip" id="cMais">Mais…</button>' : ''}</div>
-    <div class="lin"><button id="cTV">📺 Mostrar o QR na TV</button><button class="forte" id="cOk">Pronto</button></div></div>`);
+    <div class="lin"><button id="cTV">${ICO_TV}<span>Mostrar o QR na TV</span></button><button class="forte" id="cOk">Pronto</button></div></div>`);
   $('cCopia').onclick = async () => { try { await navigator.clipboard.writeText(link); toast('Link copiado.'); } catch (e) { toast(link); } };
   if ($('cMais')) $('cMais').onclick = () => navigator.share({ title: 'Pipoca da casa', text: msg }).catch(() => {});
   $('cTV').onclick = async () => {
@@ -1166,6 +1166,8 @@ $('resBusca').addEventListener('keydown', e => { if (e.key === 'Enter' && e.targ
 // O mesmo da Apple TV: lista ("10 filmes de guerra mais aclamados"), pergunta ("quem dirigiu?"),
 // memória ("adoramos esse, queremos mais desse diretor") e ações ("põe na lista da Carol",
 // "toca o primeiro", "continua o filme francês").
+// A TV, no traço dos ícones da roda do player.
+const ICO_TV = '<svg class="icotv" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="12.5" rx="3"/><path d="M8.5 20.5h7M12 17v3.5"/><path d="M10 8.6v4.8l4-2.4z" fill="currentColor" stroke="none"/></svg>';
 const ICO_IA = '<svg class="icoia" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 2.5l1.9 5.6 5.6 1.9-5.6 1.9L10 17.5l-1.9-5.6L2.5 10l5.6-1.9z"/><path d="M18.5 13.5l1 2.9 2.9 1-2.9 1-1 2.9-1-2.9-2.9-1 2.9-1z"/></svg>';
 // A conversa da busca com o assistente: as últimas trocas vão junto a cada pergunta.
 // A conversa com o assistente fica guardada no aparelho por 6 horas: continua na busca, na ficha,
@@ -1359,7 +1361,11 @@ async function perguntarIA(pedido, interno = false, ficha = null, conversa = fal
     `Para mudar o jeito da legenda do player ("deixa a legenda amarela e em itálico", "aumenta a legenda", "põe um fundo na ` +
     `legenda", "volta a legenda ao normal"), mande "legenda" com só o que pedirem: {"cor": "amarelo" ou "#RRGGBB", "italico": true, ` +
     `"negrito": false, "tamanho": "maior", "menor" ou um número de 50 a 250 (%), "fundo": true, "contorno": true, "fonte": "padrao", ` +
-    `"serifa" ou "maquina", "padrao": true para voltar ao normal}, com "onde": "tv" dentro dela se for a legenda da TV. ` +
+    `"serifa" ou "maquina", "padrao": true para voltar ao normal}; ela muda aqui e na TV. ` +
+    `Para mexer no filme que está passando na TV ("começa esse filme do começo", "volta 30 segundos", "avança 2 minutos", ` +
+    `"vai pro minuto 40", "pula pra cena do julgamento"), mande "player": {"acao": "inicio"}, {"acao": "voltar", "segundos": 30}, ` +
+    `{"acao": "avancar", "segundos": 120}, {"acao": "ir", "minuto": 40} ou {"acao": "cena", "cena": "a cena descrita com os ` +
+    `nomes", "minuto": em que minuto ela começa}. Nunca diga que fez algo que não mandou em "acoes", "legenda" ou "player". ` +
     `Responda somente com JSON, neste formato: ` +
     `{"texto": "a sua resposta, em texto livre, do tamanho que a pergunta pedir (pode ter quebras de linha)", ` +
     `"titulos": [{"titulo": "título original", "ano": 2014, "tipo": "filme" ou "serie", ` +
@@ -1412,17 +1418,31 @@ async function perguntarIA(pedido, interno = false, ficha = null, conversa = fal
     } else if (tipoA === 'tocar' || tipoA === 'abrir') acoes.push({ tipo: tipoA, x: s.x });
   }
   if (lido.legenda) { const l = await legendaPedida(lido.legenda).catch(() => null); if (l) acoes.push(l); }
+  if (lido.player) { const p = playerPedido(lido.player); if (p) acoes.push({ tipo: 'player', p }); }
   return { pedido, frase, texto: frase, itens, acoes };
 }
 
 // ---------- O celular manda na TV: "coloca Duna na TV", a cena pedida, as capas da conversa.
 // Vai pelo banco da casa (config "tv:pedido"); a TV confere a cada poucos segundos e faz.
 const resumoTitulo = x => ({ midia: x.midia, id: x.id, titulo: x.titulo, ano: x.ano || null, poster: x.poster || null, fundo: x.fundo || null });
-async function mandaPraTV(pedido, aviso = true) {
+// A TV lê um pedido de cada vez (a cada 3 s): dois seguidos esperam a vez, senão o segundo apaga o primeiro.
+let tvFila = Promise.resolve(), tvUltimo = 0;
+function mandaPraTV(pedido, aviso = true) {
+  const vez = tvFila.then(async () => {
+    const falta = tvUltimo + 3600 - Date.now();
+    if (falta > 0) await new Promise(r => setTimeout(r, falta));
+    const ok = await mandaPraTVJa(pedido, aviso);
+    tvUltimo = Date.now();
+    return ok;
+  });
+  tvFila = vez.catch(() => {});
+  return vez;
+}
+async function mandaPraTVJa(pedido, aviso) {
   try {
     await B.gravarConfig('tv:pedido', JSON.stringify({ ...pedido, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), quando: new Date().toISOString() }));
     const hms = v => `${Math.floor(v / 3600)}:${String(Math.floor(v % 3600 / 60)).padStart(2, '0')}:${String(Math.floor(v % 60)).padStart(2, '0')}`;
-    if (aviso) toast(pedido.acao === 'tocar' ? `Mandei pra TV: ${pedido.titulo?.titulo || ''}${pedido.segundos ? ' (a cena em ' + hms(pedido.segundos) + ')' : ''}.` : pedido.acao === 'abrir' ? `Abri na TV: ${pedido.titulo?.titulo || ''}.` : pedido.acao === 'legenda' ? 'Mudei a legenda da TV.' : 'Mostrando na TV.');
+    if (aviso) toast(pedido.acao === 'tocar' ? `Mandei pra TV: ${pedido.titulo?.titulo || ''}${pedido.segundos ? ' (a cena em ' + hms(pedido.segundos) + ')' : ''}.` : pedido.acao === 'abrir' ? `Abri na TV: ${pedido.titulo?.titulo || ''}.` : pedido.acao === 'legenda' ? 'Mudei a legenda da TV.' : pedido.acao === 'player' ? 'Mandei pro filme da TV.' : 'Mostrando na TV.');
     return true;
   } catch (e) { toast('Não consegui mandar pra TV agora.'); return false; }
 }
@@ -1432,10 +1452,22 @@ async function legendaPedida(l) {
   const p = Est.pedidoLegenda(l);
   return p ? { tipo: 'legenda', p, onde: /tv/i.test(String(l?.onde || '')) ? 'tv' : '', texto: Est.descrever(p) } : null;
 }
-async function legendaAqui(p) {
+async function legendaAqui(p, tambemNaTV = false) {
   const Est = await import('./player/estilo.js');
   Est.salvar(Est.comPedido(Est.ler(), p));
-  toast(`Legenda ${Est.descrever(p)}, no player deste aparelho.`);
+  toast(`Legenda ${Est.descrever(p)}${tambemNaTV ? ', aqui e na TV' : ', no player deste aparelho'}.`);
+}
+// "Começa do começo na TV", "volta 30 segundos", "vai pra cena tal": o filme que está passando na TV.
+function playerPedido(l) {
+  const acao = String(l?.acao || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  if (!['inicio', 'voltar', 'avancar', 'ir', 'cena'].includes(acao)) return null;
+  const p = { acao };
+  if (Number(l.segundos)) p.segundos = Math.abs(Number(l.segundos));
+  if (Number(l.minuto)) p.minuto = Number(l.minuto);
+  if (l.cena) p.cena = String(l.cena).slice(0, 200);
+  if (acao === 'cena' && !p.cena) return null;
+  if (acao === 'ir' && !p.minuto && !p.segundos) return null;
+  return p;
 }
 async function imdbDe(x) {
   const d = await tmdb(`/${x.midia}/${x.id}/external_ids`).catch(() => null);
@@ -1557,7 +1589,9 @@ function iaExecutar(acoes) {
     else if (a.tipo === 'abrir') { if (a.onde === 'tv') mandaPraTV({ acao: 'abrir', titulo: resumoTitulo(a.x) }); else abreFicha({ ...a.x }); }
     else if (a.tipo === 'tocar') { avisa(); tocarPedido(a); return; }
     else if (a.tipo === 'continuar') { location.href = a.link; return; }
-    else if (a.tipo === 'legenda') { if (a.onde === 'tv') mandaPraTV({ acao: 'legenda', legenda: a.p }); else legendaAqui(a.p); }
+    // A legenda muda aqui e na TV (quem pede no celular quase sempre está vendo na TV).
+    else if (a.tipo === 'legenda') { legendaAqui(a.p, true); mandaPraTV({ acao: 'legenda', legenda: a.p }, false); }
+    else if (a.tipo === 'player') mandaPraTV({ acao: 'player', player: a.p });
   }
   avisa();
 }
@@ -1610,7 +1644,7 @@ function desenhaIA() {
   if (!iaChat.length && !aoVivo) { el.innerHTML = ''; if (naFicha) naFicha.innerHTML = ''; return false; }
   const vivo = aoVivo ? `<div class="aoVivo" data-estado="${aoVivo.estado}"><span class="ponto"></span><b>Ao vivo</b><span>${
     aoVivo.estado === 'conectando' ? 'conectando…' : aoVivo.estado === 'falando' ? 'o Pipoca está falando' : 'pode falar'}</span><button class="chip" id="iaEncerra">Encerrar</button></div>` : '';
-  el.innerHTML = `<div class="iaTopo">${ICO_IA}<span>Conversa com o Pipoca</span><button class="chip" id="iaTV" aria-pressed="${iaNaTV}" title="Cada resposta aparece também na TV">📺 Na TV</button><button class="chip" id="iaNova">Nova conversa</button></div>` + vivo +
+  el.innerHTML = `<div class="iaTopo">${ICO_IA}<span>Conversa com o Pipoca</span><button class="chip" id="iaTV" aria-pressed="${iaNaTV}" title="Cada resposta aparece também na TV">${ICO_TV}<span>Na TV</span></button><button class="chip" id="iaNova">Nova conversa</button></div>` + vivo +
     iaChat.map((t, i) => (t.pergunta ? `<div class="bolha eu">${t.vivo ? '🎙 ' : ''}${esc(t.pergunta)}</div>` : '') + (
       t.vivo && !t.texto && !t.itens.length ? ''
       : t.texto != null
@@ -1685,8 +1719,13 @@ const LIVE_FUNCOES = [{
     titulo: { type: 'STRING' }, ano: { type: 'INTEGER' }, tipo: { type: 'STRING', enum: ['filme', 'serie'] },
     quem: { type: 'ARRAY', items: { type: 'STRING' } }, vendo: { type: 'INTEGER' } }, required: ['acao'] }
 }, {
+  name: 'controlar_tv',
+  description: 'Mexe no filme que está passando na TV da sala: "inicio" (do começo), "voltar" ou "avancar" com "segundos", "ir" para um "minuto", ou "cena" (descrita com os nomes, com o "minuto" onde ela começa). Responde ok: true quando mandou.',
+  parameters: { type: 'OBJECT', properties: { acao: { type: 'STRING', enum: ['inicio', 'voltar', 'avancar', 'ir', 'cena'] },
+    segundos: { type: 'INTEGER' }, minuto: { type: 'NUMBER' }, cena: { type: 'STRING' } }, required: ['acao'] }
+}, {
   name: 'mudar_legenda',
-  description: 'Muda o jeito da legenda do player, só com o que pedirem ("deixa a legenda amarela e em itálico", "aumenta a legenda", "volta ao normal"). Com onde "tv", na TV da sala; sem, no player deste aparelho. Responde ok: true quando deu certo.',
+  description: 'Muda o jeito da legenda do player, só com o que pedirem ("deixa a legenda amarela e em itálico", "aumenta a legenda", "volta ao normal"), aqui e na TV da sala. Responde ok: true quando deu certo.',
   parameters: { type: 'OBJECT', properties: { cor: { type: 'STRING', description: 'nome da cor em português ou #RRGGBB' },
     italico: { type: 'BOOLEAN' }, negrito: { type: 'BOOLEAN' }, tamanho: { type: 'STRING', description: '"maior", "menor" ou de 50 a 250 (%)' },
     fundo: { type: 'BOOLEAN' }, contorno: { type: 'BOOLEAN' }, fonte: { type: 'STRING', enum: ['padrao', 'serifa', 'maquina'] },
@@ -1715,7 +1754,8 @@ function liveSistema(contexto) {
     `lista, marcar como visto (com nota) ou sem interesse, abrir, dar play ou continuar algo; para vários títulos, uma chamada ` +
     `para cada. "Na TV" (coloca na TV, abre na TV, mostra na TV) é a TV da sala: use onde "tv"; a conversa continua aqui. ` +
     `Uma cena pedida ("a cena do Muad'Dib no verme") vai em "cena" e "minuto"; diga que está procurando a cena. ` +
-    `Para mudar o jeito da legenda (cor, itálico, tamanho, fundo), chame mudar_legenda; "a legenda da TV" é com onde "tv". ` +
+    `Para mudar o jeito da legenda (cor, itálico, tamanho, fundo), chame mudar_legenda (muda aqui e na TV). Para mexer no filme ` +
+    `que está passando na TV (do começo, voltar, avançar, ir a um minuto, uma cena), chame controlar_tv. ` +
     `Nunca diga que fez algo antes de agir responder ok: true; se não der certo, diga que não conseguiu. "Esse filme", sem nome, é o último que viram pelo Pipoca.\n\n${contexto}${liveHistorico()}`;
 }
 
@@ -1911,9 +1951,13 @@ async function liveFuncao(sessao, nomeF, args) {
     if (nomeF === 'mudar_legenda') {
       const l = await legendaPedida(args);
       if (!l) return { ok: false, motivo: 'nada para mudar' };
-      if (l.onde === 'tv') return { ok: await mandaPraTV({ acao: 'legenda', legenda: l.p }), na_tv: true, mudou: l.texto };
-      await legendaAqui(l.p);
-      return { ok: true, mudou: l.texto };
+      await legendaAqui(l.p, true);
+      return { ok: await mandaPraTV({ acao: 'legenda', legenda: l.p }, false), aqui_e_na_tv: true, mudou: l.texto };
+    }
+    if (nomeF === 'controlar_tv') {
+      const p = playerPedido(args);
+      if (!p) return { ok: false, motivo: 'pedido incompleto' };
+      return { ok: await mandaPraTV({ acao: 'player', player: p }), na_tv: true };
     }
     if (nomeF === 'anotar_na_memoria') {
       await iaMudarMemoria(Array.isArray(args.lembrar) ? args.lembrar : [], Array.isArray(args.esquecer) ? args.esquecer : []);
@@ -2988,7 +3032,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612291917';
+const VERSAO = '202612292015';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;
