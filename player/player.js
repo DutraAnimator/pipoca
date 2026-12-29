@@ -8,6 +8,7 @@ import { buscarFontes, buscarLegendas, comPrazo } from './addons.js';
 import { ordenar, resumo, textoDa } from './escolha.js';
 import { ordenarLegendas, nomeIdioma, idioma, baixarLegenda, falasEm, htmlDaFala } from './legendas.js';
 import * as Estilo from './estilo.js';
+import * as Visita from './visita.js';
 
 const $ = (id) => document.getElementById(id);
 const video = $('video');
@@ -26,6 +27,8 @@ const sxe = serie ? `S${String(temporada).padStart(2, '0')}E${String(episodio).p
 const nomeEp = P.get('ep') || '';
 const fundo = /^https:\/\/image\.tmdb\.org\//.test(P.get('fundo') || '') ? P.get('fundo') : '';
 let inicioMs = Math.max(0, Number(P.get('pos')) || 0);
+// Play de uma visita (modo visita): as fontes vêm do convite e nada vai para a conta do Nuvio.
+const VISITA = Visita.ehVisita();
 
 // ---------- Estado
 let fontes = [];          // da melhor para a pior
@@ -105,7 +108,7 @@ async function voltar() {
   saindo = true;
   await Promise.race([salvar({ keepalive: true }).catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
   fecharSessao();
-  location.replace(new URL('../?voltou=1', location.href).href);
+  location.replace(VISITA ? Visita.enderecoDaVisita() : new URL('../?voltou=1', location.href).href);
 }
 
 // ---------- Conversão de áudio (a mesma biblioteca do Nuvio do navegador)
@@ -575,6 +578,8 @@ if (NO_APP) $('bTela').style.display = 'none';
 $('bFontes').addEventListener('click', () => abrirPainel('fontes'));
 $('bAudio').addEventListener('click', () => abrirPainel('audio'));
 // Perguntar ao Pipoca sobre o que está passando: pausa e abre o painel do assistente.
+// (A visita não tem o assistente aqui: ela pergunta no Pipoca dela.)
+if (VISITA) $('bPerguntar').style.display = 'none';
 $('bPerguntar').addEventListener('click', () => {
   if (painelAberto !== 'perguntar') video.pause();
   abrirPainel('perguntar');
@@ -1107,6 +1112,7 @@ function rodarLegenda() {
 // ---------- Progresso na conta do Nuvio
 let ultimoSalvo = 0;
 async function salvar({ keepalive = false, fim = false } = {}) {
+  if (VISITA) return;
   const d = duracao();
   if (!comecou || !id || d < 60) return;
   const pos = fim ? d : video.currentTime || 0;
@@ -1137,6 +1143,7 @@ function linkProximo(t, e) {
   if (nome) q.set('nome', nome);
   if (fundo) q.set('fundo', fundo);
   q.set('seguinte', '1');
+  if (VISITA) q.set('visita', '1');
   return '?' + q.toString();
 }
 function irParaProximo() {
@@ -1241,7 +1248,15 @@ async function comecar() {
     return;
   }
   try {
-    if (!(await conta.token())) {
+    if (VISITA) {
+      status('Preparando…');
+      addons = await Visita.fontes();
+      if (!addons.length) {
+        status('Este convite não dá play agora.', { parado: true, detalhe: 'O convite pode ter vencido, ou a casa ainda não liberou as fontes.' });
+        acoesAbertura([['Voltar', voltar, true]]);
+        return;
+      }
+    } else if (!(await conta.token())) {
       status('Entre com a sua conta do Nuvio', {
         parado: true,
         detalhe: 'Uma vez só neste aparelho, com o mesmo e-mail e senha do app do Nuvio. O Pipoca Player usa os add-ons e o Continuar dessa conta.'
@@ -1251,15 +1266,15 @@ async function comecar() {
       esperarLogin();
       return;
     }
-    status('Lendo os seus add-ons…');
-    addons = await conta.addons();
+    if (!VISITA) status('Lendo os seus add-ons…');
+    if (!VISITA) addons = await conta.addons();
     if (!addons.length) {
       status('A conta do Nuvio não tem add-ons ligados.', { parado: true });
       acoesAbertura([['Voltar ao Pipoca', voltar, true]]);
       return;
     }
     // De onde começar: o que o Pipoca mandou, ou o ponto salvo na conta.
-    if (!inicioMs) {
+    if (!inicioMs && !VISITA) {
       const p = await conta.progresso({ id, temporada, episodio }).catch(() => null);
       if (p && p.fracao > 0.02 && p.fracao < 0.92 && p.posicaoMs > 60000) inicioMs = p.posicaoMs;
     }

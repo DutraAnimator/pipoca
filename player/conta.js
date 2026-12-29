@@ -5,7 +5,7 @@
 let cfgPromessa = null;
 export function config() {
   if (!cfgPromessa) {
-    cfgPromessa = fetch('../nuvio/nuvio.env.js', { cache: 'no-cache' })
+    cfgPromessa = fetch(new URL('../nuvio/nuvio.env.js', import.meta.url), { cache: 'no-cache' })
       .then((r) => r.text())
       .then((t) => {
         const url = /NUVIO_SUPABASE_URL:"([^"]+)"/.exec(t)?.[1];

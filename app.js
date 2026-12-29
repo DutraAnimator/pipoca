@@ -93,7 +93,11 @@ function bancoSupabase() {
         catch (e) { return [r.chave.slice(10), []]; }
       }));
     },
-    ouvir(cb) { sb.channel('casa').on('postgres_changes', { event: '*', schema: 'public', table: 'marcacoes' }, cb).subscribe(); }
+    ouvir(cb) { sb.channel('casa').on('postgres_changes', { event: '*', schema: 'public', table: 'marcacoes' }, cb).subscribe(); },
+    // Modo visita (tabela "visitas", do visitas.sql)
+    async visitas() { return ok(await sb.from('visitas').select('*').eq('encerrada', false).gt('expira', new Date().toISOString()).order('criada', { ascending: false })); },
+    async criarVisita(row) { ok(await sb.from('visitas').insert(row)); },
+    async encerrarVisita(codigo) { ok(await sb.from('visitas').update({ encerrada: true }).eq('codigo', codigo)); }
   };
 }
 function bancoDemo() {
@@ -116,7 +120,10 @@ function bancoDemo() {
     async assistidos() { return {}; },
     async proximos() { return db.proximos || {}; },
     async rever() { return Object.fromEntries(Object.entries(db.rever || {}).map(([k, v]) => [k, new Set(v)])); },
-    async gravarRever(pid, set) { db.rever = db.rever || {}; db.rever[pid] = [...set]; salva(); }
+    async gravarRever(pid, set) { db.rever = db.rever || {}; db.rever[pid] = [...set]; salva(); },
+    async visitas() { return (db.visitas || []).filter(v => !v.encerrada && Date.parse(v.expira) > Date.now()); },
+    async criarVisita(row) { db.visitas = [{ ...row, criada: new Date().toISOString(), pessoas: [], encerrada: false }, ...(db.visitas || [])]; salva(); },
+    async encerrarVisita(codigo) { const v = (db.visitas || []).find(x => x.codigo === codigo); if (v) v.encerrada = true; salva(); }
   };
 }
 const B = DEMO ? bancoDemo() : bancoSupabase();
@@ -190,7 +197,15 @@ const reveria = (pid, k) => !!rever[pid]?.has(k) && marc.get(pid + '|' + k)?.sta
 const kx = x => x.midia + '|' + x.id;
 const kr = r => r.midia + '|' + r.tmdb_id;
 const minha = x => marc.get(eu + '|' + x.midia + '|' + x.id);
-const perfil = id => perfis.find(p => p.id === id) || { id, nome: '?', cor: '#888' };
+const perfil = id => perfis.find(p => p.id === id) || visitaPessoa(id) || { id, nome: '?', cor: '#888' };
+// Visitas (modo visita): os ids começam com "v:"; o nome vem dos convites ativos.
+let visitasAtivas = [];
+const visitaPessoa = id => {
+  if (!String(id).startsWith('v:')) return null;
+  for (const v of visitasAtivas) { const p = (v.pessoas || []).find(x => x.id === id); if (p) return { id, nome: p.nome || 'Visita', cor: '#8d7f86' }; }
+  return { id, nome: 'Visita', cor: '#8d7f86' };
+};
+async function carregaVisitas() { try { visitasAtivas = await B.visitas(); } catch (e) { visitasAtivas = []; } return visitasAtivas; }
 const nome = id => perfil(id).nome;
 const fotoOk = f => typeof f === 'string' && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(f);
 const avDentro = p => fotoOk(p.foto) ? `<img src="${p.foto}" alt="">` : esc((p.nome[0] || '?').toUpperCase());
@@ -811,6 +826,119 @@ function abreNota(x) {
   };
   $('semNota').onclick = () => { fecha(); desenhaAba(); };
 }
+// ---------- Modo visita: convites com prazo (a visita entra pelo link ou pelo QR, sem a conta da casa)
+const quando = iso => {
+  const d = new Date(iso), hoje = new Date(), amanha = new Date(Date.now() + 864e5);
+  const h = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === hoje.toDateString()) return 'hoje, ' + h;
+  if (d.toDateString() === amanha.toDateString()) return 'amanhã, ' + h;
+  return d.toLocaleDateString('pt-BR', { weekday: 'long' }) + ', ' + h;
+};
+const linkVisita = codigo => new URL('visita/?c=' + codigo, location.origin + location.pathname.replace(/[^/]*$/, '')).href;
+function listaVisitasHTML() {
+  if (!visitasAtivas.length) return '<p style="opacity:.75">Nenhuma visita agora.</p>';
+  return visitasAtivas.map(v => {
+    const gente = (v.pessoas || []).map(p => p.nome).filter(Boolean);
+    return `<div class="perf visitaLinha"><span class="av" style="background:#8d7f86">${esc(((v.nome || gente[0] || 'V')[0] || 'V').toUpperCase())}</span><div style="flex:1;min-width:0"><b>${esc(v.nome || (gente.length ? gente.join(', ') : 'Convite'))}</b><small style="display:block;opacity:.75">Até ${esc(quando(v.expira))} · ${gente.length} de ${v.max_pessoas >= 50 ? '∞' : v.max_pessoas} entraram</small></div><button class="chip" data-vmostra="${esc(v.codigo)}">Convite</button><button class="chip" data-vfim="${esc(v.codigo)}">Encerrar</button></div>`;
+  }).join('');
+}
+function ligaListaVisitas() {
+  $('sheet').querySelectorAll('[data-vmostra]').forEach(b => b.onclick = () => { const v = visitasAtivas.find(x => x.codigo === b.dataset.vmostra); if (v) abreConvite(v); });
+  $('sheet').querySelectorAll('[data-vfim]').forEach(b => b.onclick = async () => {
+    try { await B.encerrarVisita(b.dataset.vfim); } catch (e) { toast('Não consegui encerrar agora. Tente de novo.'); return; }
+    visitasAtivas = visitasAtivas.filter(v => v.codigo !== b.dataset.vfim);
+    $('listaVisitas').innerHTML = listaVisitasHTML(); ligaListaVisitas();
+    toast('Visita encerrada: o link parou de funcionar.');
+  });
+}
+// As fontes (add-ons do Nuvio deste aparelho) vão para o banco da casa, para a visita dar play.
+async function publicaFontesVisita(forcar = false) {
+  if (DEMO) return false;
+  if (!forcar && (!visitasAtivas.length || Date.now() - (LS.get('pipoca.visita.fontesEm', 0) || 0) < 864e5)) return false;
+  try {
+    const conta = await import('./player/conta.js');
+    if (!(await conta.token())) return false;
+    const fontes = await conta.addons();
+    if (!fontes.length) return false;
+    await B.gravarConfig('visita:addons', JSON.stringify(fontes));
+    LS.set('pipoca.visita.fontesEm', Date.now());
+    return true;
+  } catch (e) { return false; }
+}
+const codigoVisita = () => {
+  const letras = 'abcdefghjkmnpqrstuvwxyz23456789', n = crypto.getRandomValues(new Uint8Array(12));
+  return Array.from(n, b => letras[b % letras.length]).join('');
+};
+function prazoVisita(op, data) {
+  const d = new Date();
+  if (op === '2h') return new Date(Date.now() + 2 * 3600e3);
+  if (op === 'noite') { d.setHours(23, 59, 0, 0); return d - Date.now() < 3600e3 ? new Date(Date.now() + 3 * 3600e3) : d; }
+  if (op === 'fds') { const falta = (7 - d.getDay()) % 7; d.setDate(d.getDate() + falta); d.setHours(23, 59, 0, 0); return d - Date.now() < 3600e3 ? new Date(Date.now() + 3 * 3600e3) : d; }
+  const e = new Date(data); return isNaN(e) ? null : e;
+}
+function abreNovaVisita() {
+  const prazos = [['2h', '2 horas'], ['noite', 'Até meia-noite'], ['fds', 'Fim de semana'], ['outro', 'Escolher…']];
+  const vagas = [['1', '1'], ['4', 'Até 4'], ['50', 'Sem limite']];
+  const pode = [['play', 'Buscar e dar play'], ['votar', 'Votar na noite de filme'], ['perguntar', 'Perguntar ao Pipoca']];
+  abre(`<div class="box" style="text-align:left"><h3>Nova visita</h3>
+    <p style="margin-bottom:6px">Nome (opcional)</p><div class="perf"><input id="vNome" maxlength="30" placeholder="Ex.: Ana, ou Galera do sábado" aria-label="Nome do convite"></div>
+    <p style="margin:14px 0 6px">Vale por</p><div class="lin" style="justify-content:flex-start" id="vPrazo">${prazos.map(([v, t], i) => `<button class="chip" data-v="${v}" aria-pressed="${i === 1}">${t}</button>`).join('')}</div>
+    <div class="perf" id="vData" hidden><input type="datetime-local" id="vQuando" aria-label="Vale até"></div>
+    <p style="margin:14px 0 6px">Quantas pessoas podem entrar</p><div class="lin" style="justify-content:flex-start" id="vVagas">${vagas.map(([v, t], i) => `<button class="chip" data-v="${v}" aria-pressed="${i === 1}">${t}</button>`).join('')}</div>
+    <p style="margin:14px 0 6px">A visita pode</p>${pode.map(([v, t]) => `<label class="perf visitaPode"><span style="flex:1">${t}</span><input type="checkbox" data-pode="${v}" checked></label>`).join('')}
+    <p class="erro" id="vErro" role="status"></p>
+    <div class="lin"><button id="vCancela">Cancelar</button><button class="forte" id="vCria">Criar convite</button></div></div>`);
+  const escolhe = id => $(id).querySelectorAll('[data-v]').forEach(b => b.onclick = () => {
+    $(id).querySelectorAll('[data-v]').forEach(o => o.setAttribute('aria-pressed', String(o === b)));
+    if (id === 'vPrazo') $('vData').hidden = b.dataset.v !== 'outro';
+  });
+  escolhe('vPrazo'); escolhe('vVagas');
+  $('vCancela').onclick = abrePerfis;
+  $('vCria').onclick = async () => {
+    const op = $('vPrazo').querySelector('[aria-pressed="true"]').dataset.v;
+    const expira = prazoVisita(op, $('vQuando').value);
+    if (!expira || expira - Date.now() < 15 * 60e3) { $('vErro').textContent = 'Escolha um horário pelo menos 15 minutos pra frente.'; return; }
+    if (expira - Date.now() > 14 * 864e5) { $('vErro').textContent = 'O convite pode valer no máximo 14 dias.'; return; }
+    const podeV = {}; $('sheet').querySelectorAll('[data-pode]').forEach(c => { podeV[c.dataset.pode] = c.checked; });
+    podeV.buscar = true;
+    const row = { codigo: codigoVisita(), nome: $('vNome').value.trim().slice(0, 30), expira: expira.toISOString(),
+      max_pessoas: +$('vVagas').querySelector('[aria-pressed="true"]').dataset.v, pode: podeV };
+    $('vCria').disabled = true; $('vErro').textContent = 'Criando…';
+    try { await B.criarVisita(row); }
+    catch (e) {
+      $('vCria').disabled = false;
+      $('vErro').textContent = /visitas|relation|schema/i.test(String(e?.message || e)) ? 'O modo visita ainda não foi ativado no banco da casa (falta rodar o visitas.sql no Supabase).' : 'Não consegui criar agora. Confira a internet e tente de novo.';
+      return;
+    }
+    let semPlay = false;
+    if (podeV.play && !(await publicaFontesVisita(true)) && !DEMO && !(await B.lerConfig('visita:addons').catch(() => null))) semPlay = true;
+    LS.set('pipoca.visita.usou', 1);
+    await carregaVisitas();
+    abreConvite(visitasAtivas.find(v => v.codigo === row.codigo) || { ...row, pessoas: [] }, semPlay);
+  };
+}
+function qrSVG(texto) {
+  if (!window.qrcode) return '';
+  const q = qrcode(0, 'M'); q.addData(texto); q.make();
+  return q.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+}
+function abreConvite(v, semPlay = false) {
+  const link = linkVisita(v.codigo);
+  const msg = `${nome(eu)} te convidou pro Pipoca da casa (vale até ${quando(v.expira)}). Entra aqui: ${link}`;
+  abre(`<div class="box" style="text-align:left"><h3>Convite pronto</h3>
+    <div class="convite"><div class="qr">${qrSVG(link)}</div><div><b>Pipoca da casa</b><small>${esc(v.nome ? v.nome + ' · ' : '')}até ${esc(quando(v.expira))}</small><small>${v.max_pessoas >= 50 ? 'Sem limite de pessoas' : v.max_pessoas === 1 ? '1 pessoa' : 'Até ' + v.max_pessoas + ' pessoas'}</small></div></div>
+    ${semPlay ? '<p class="erro">Neste aparelho o Nuvio não está conectado, então a visita ainda não consegue dar play. Abra o Pipoca Player uma vez aqui e toque em Convite de novo.</p>' : ''}
+    <p style="margin:14px 0 8px">Mandar por</p>
+    <div class="lin mandar"><a class="chip" href="https://wa.me/?text=${encodeURIComponent(msg)}" target="_blank" rel="noopener">WhatsApp</a><a class="chip" href="sms:&body=${encodeURIComponent(msg)}">Mensagens</a><button class="chip" id="cCopia">Copiar link</button>${navigator.share ? '<button class="chip" id="cMais">Mais…</button>' : ''}</div>
+    <div class="lin"><button id="cTV">📺 Mostrar o QR na TV</button><button class="forte" id="cOk">Pronto</button></div></div>`);
+  $('cCopia').onclick = async () => { try { await navigator.clipboard.writeText(link); toast('Link copiado.'); } catch (e) { toast(link); } };
+  if ($('cMais')) $('cMais').onclick = () => navigator.share({ title: 'Pipoca da casa', text: msg }).catch(() => {});
+  $('cTV').onclick = async () => {
+    try { await B.gravarConfig('tv:convite', JSON.stringify({ codigo: v.codigo, link, expira: v.expira, ate: new Date(Date.now() + 10 * 60e3).toISOString() })); toast('O QR aparece na TV por 10 minutos.'); }
+    catch (e) { toast('Não consegui mandar pra TV agora.'); }
+  };
+  $('cOk').onclick = abrePerfis;
+}
 function abrePerfis() {
   abre(`<div class="box" style="text-align:left"><h3>Quem está escolhendo?</h3><p>Cada pessoa tem a própria lista e as próprias notas. Toque no nome para mudar, ou na bolinha para pôr uma foto.</p>
     ${perfis.map(p => `<div class="perf"><label class="poefoto" aria-label="Trocar a foto de ${esc(p.nome)}">${av(p.id)}<input type="file" accept="image/*" data-foto="${esc(p.id)}" hidden></label><input id="nome-${esc(p.id)}" data-id="${esc(p.id)}" value="${esc(p.nome)}" maxlength="20" aria-label="Nome do perfil"><button data-p="${esc(p.id)}" aria-pressed="${eu === p.id}">${eu === p.id ? 'Sou eu' : 'Escolher'}</button></div>`).join('')}
@@ -822,10 +950,16 @@ function abrePerfis() {
     <h3 style="font-size:24px;margin-top:20px">Pedir ao Gemini (na TV)</h3>
     ${IA_OK ? '<p>Ligado. Toque em Perguntar (aqui no topo ou na TV) e peça, tipo “um suspense curto que a Carol ainda não viu”.</p>' : `<p>Cole uma chave da API do Gemini (aistudio.google.com, API Keys). Basta uma vez para a casa toda.</p>
     <div class="perf"><input id="chaveIA" type="password" autocomplete="off" spellcheck="false" aria-label="Chave da API do Gemini" placeholder="Chave da API do Gemini"><button id="salvaIA">Salvar</button></div><p class="erro" id="erroIA" role="status"></p>`}
+    <h3 style="font-size:24px;margin-top:20px">Visitas</h3><p>Um convite com prazo para alguém usar o Pipoca da casa no próprio celular: buscar, dar play, votar na noite de filme e perguntar ao Pipoca. Listas, notas e ajustes ficam de fora.</p>
+    <div id="listaVisitas">${listaVisitasHTML()}</div>
+    <div class="lin" style="justify-content:flex-start"><button class="chip" id="bNovaVisita">＋ Nova visita</button></div>
     <h3 style="font-size:24px;margin-top:20px">Tema</h3><p>A cor de destaque deste aparelho. O fundo e os textos acompanham.</p>
     <div class="temas">${(window.PipocaTema ? PipocaTema.lista : []).map(t => `<button class="tema" data-tema="${t.id}" aria-pressed="${PipocaTema.atual() === t.id}"><span style="background:${t.quero}"></span>${t.nome}</button>`).join('')}</div>
     <div class="lin" style="margin-top:16px"><button id="bImdb">Importar do IMDb</button>${DEMO ? '' : '<button id="bSair">Sair da conta da casa</button>'}<button class="forte" id="okPerf">Pronto</button></div></div>`);
   $('bImdb').onclick = abreImdb;
+  $('bNovaVisita').onclick = abreNovaVisita;
+  ligaListaVisitas();
+  carregaVisitas().then(() => { if ($('listaVisitas')) { $('listaVisitas').innerHTML = listaVisitasHTML(); ligaListaVisitas(); } });
   $('sheet').querySelectorAll('[data-tema]').forEach(b => b.onclick = () => {
     PipocaTema.escolher(b.dataset.tema);
     $('sheet').querySelectorAll('[data-tema]').forEach(x => x.setAttribute('aria-pressed', x === b));
@@ -2268,6 +2402,8 @@ const cartaX = c => deRow({ midia: c.midia, tmdb_id: c.id, titulo: c.titulo, ano
 
 async function buscaNoite() {
   try { noiteEstado = lerNoite(await B.noiteLer()); } catch (e) { return noiteEstado; }
+  // Visita nova votando: busca os nomes.
+  if (noiteEstado?.noite.quem.some(pid => String(pid).startsWith('v:') && !visitasAtivas.some(v => (v.pessoas || []).some(p => p.id === pid)))) await carregaVisitas();
   if (noiteEstado) noiteMeus = { ...(noiteEstado.votos[eu] || {}), ...noiteMeus };
   desenhaPilulaNoite();
   return noiteEstado;
@@ -2608,6 +2744,7 @@ async function iniciar() {
     proximos = await B.proximos().catch(() => ({}));
     rever = await B.rever().catch(() => ({}));
     assistidos = await B.assistidos().catch(() => ({}));
+    carregaVisitas().then(() => publicaFontesVisita());
     marc.clear();
     (await B.marcacoes()).forEach(r => marc.set(kRow(r), r));
     if (!ouvindo) {
@@ -2684,7 +2821,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612291352';
+const VERSAO = '202612291505';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;

@@ -6,7 +6,7 @@
 <title>Pipoca</title>
 <meta name="description" content="Sugestões de filmes, séries, animações, animes e documentários para a casa: arraste para a direita o que quer ver, para a esquerda o que já viu.">
 <meta name="theme-color" content="#17080d">
-<script src="tema.js?v=202612291352"></script>
+<script src="tema.js?v=202612291505"></script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -245,6 +245,11 @@ svg.mk{width:18px;height:18px}
 .chip.pais .bandeira{border-radius:2px;flex:none}
 .chipsFicha{display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap;margin:10px 0 0}
 .fichaIA{margin:12px 0 0}.fichaIA[hidden]{display:none}
+.convite{display:flex;gap:14px;align-items:center;padding:14px;border-radius:16px;background:var(--panel);border:1px solid var(--line)}
+.convite .qr{width:120px;height:120px;flex:none;background:#fff;border-radius:10px;padding:4px;box-sizing:border-box}.convite .qr svg{width:100%;height:100%;display:block}
+.convite b{display:block;font-size:17px}.convite small{display:block;opacity:.75;margin-top:2px}
+.mandar{justify-content:flex-start;flex-wrap:wrap}.mandar .chip{text-decoration:none}
+.visitaLinha{gap:10px}.visitaLinha .chip{flex:none}.visitaPode{cursor:pointer}.visitaPode input{width:22px;height:22px;accent-color:var(--quero)}
 .fichaConversa{max-height:52vh;overflow:auto;margin-top:4px}.fichaConversa:empty{display:none}
 .fichaBusca{margin:0 0 6px;padding-right:6px}.fichaBusca>.icoia{width:18px;height:18px;color:var(--quero);flex:none}.chipsFicha:empty{display:none}
 
@@ -412,7 +417,8 @@ button.cartaNoite img{pointer-events:none;-webkit-user-drag:none}
 
 <script src="config.js"></script>
 <script src="vendor/supabase.js"></script>
-<script src="app.js?v=202612291352"></script>
+<script src="vendor/qrcode.js" defer></script>
+<script src="app.js?v=202612291505"></script>
 <style>
 /* Tela grande e deitada (Tesla, computador, TV): o Pipoca ocupa a tela toda, como na Apple TV.
    As seções vão para uma coluna à esquerda e tudo cresce. */
