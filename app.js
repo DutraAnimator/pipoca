@@ -1334,7 +1334,7 @@ $('resIA').addEventListener('click', e => {
   const s = iaChat[i]?.itens[n]; if (s) abreFicha({ ...s.x });
 });
 $('bAoVivo').addEventListener('click', e => { e.preventDefault(); abreAoVivo(); });
-$('bPerguntar').addEventListener('click', e => { e.preventDefault(); clearTimeout(perguntarNaBusca.t); perguntarNaBusca($('qBusca').value); $('qBusca').blur(); });
+
 $('perguntarTopo').addEventListener('click', () => {
   vaiPara('buscar');
   const q = $('qBusca');
@@ -2564,7 +2564,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612291325';
+const VERSAO = '202612291333';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;
