@@ -1347,7 +1347,10 @@ async function perguntarIA(pedido, interno = false, ficha = null, conversa = fal
     `"esquecer" o texto exato da anotação. Não anote o que já está nas anotações. Você também pode agir, mas só quando ` +
     `pedirem: "acoes" com {"tipo": "quero", "item": 0, "quem": ["Carol"]} para pôr o título número 0 da sua lista no ` +
     `Quero ver de alguém (sem "quem", de quem está escolhendo), {"tipo": "tocar", "item": 0} para dar play e ` +
-    `{"tipo": "abrir", "item": 0} para abrir a ficha. Para marcar como já visto, com a nota de 1 a 5 se disserem ` +
+    `{"tipo": "abrir", "item": 0} para abrir a ficha. Se pedirem na TV ("coloca Duna na TV", "abre na TV"), acrescente ` +
+    `"onde": "tv". Para uma cena ("a cena do Paul montando no verme em Duna Parte Dois"), use "tocar" com "cena" (a cena ` +
+    `descrita em poucas palavras, com os nomes) e "minuto" (em que minuto do filme ela começa, pelo que você sabe ou pesquisou); ` +
+    `numa série, também "temporada" e "episodio". Para mostrar na TV as capas da resposta, use {"tipo": "mostrar", "onde": "tv"}. Para marcar como já visto, com a nota de 1 a 5 se disserem ` +
     `("já vi esses, dá 5 pra todos"), use {"tipo": "visto", "item": 0, "nota": 5, "quem": ["Dutra"]} (um por título; sem ` +
     `"nota" fica sem nota) e, para "não tenho interesse", {"tipo": "fora", "item": 0}. O título da ação precisa estar em ` +
     `"titulos". Para continuar algo que estavam vendo ("continua o filme francês ` +
@@ -1384,12 +1387,20 @@ async function perguntarIA(pedido, interno = false, ficha = null, conversa = fal
       if (Number.isInteger(v) && vendoAgora[v]?.link) acoes.push({ tipo: 'continuar', link: vendoAgora[v].link });
       continue;
     }
+    if (tipoA === 'mostrar') {
+      if (ac.onde === 'tv') acoes.push({ tipo: 'mostrar', onde: 'tv', texto: frase, itens });
+      continue;
+    }
     const s = Number.isInteger(ac?.item) ? achados[ac.item] : null;
     if (!s) continue;
     if (tipoA === 'quero') {
       const nomes = Array.isArray(ac.quem) ? ac.quem.map(n => String(n).toLowerCase()) : [];
       const ids = nomes.length ? perfis.filter(p => nomes.some(n => n.split(' ')[0] === p.nome.toLowerCase().split(' ')[0])).map(p => p.id) : grupo();
       if (ids.length) acoes.push({ tipo: 'quero', x: s.x, ids });
+    } else if (tipoA === 'tocar' || tipoA === 'abrir') {
+      acoes.push({ tipo: tipoA, x: s.x, onde: ac.onde === 'tv' ? 'tv' : '', cena: String(ac.cena || '').slice(0, 200),
+        minuto: Number(ac.minuto) || null, temporada: Number(ac.temporada) || null, episodio: Number(ac.episodio) || null });
+      continue;
     } else if (tipoA === 'visto' || tipoA === 'fora') {
       const ids = iaQuem(ac.quem);
       if (ids.length) acoes.push({ tipo: tipoA, x: s.x, ids, nota: Number(ac.nota) || null });
@@ -1398,6 +1409,70 @@ async function perguntarIA(pedido, interno = false, ficha = null, conversa = fal
   return { pedido, frase, texto: frase, itens, acoes };
 }
 
+// ---------- O celular manda na TV: "coloca Duna na TV", a cena pedida, as capas da conversa.
+// Vai pelo banco da casa (config "tv:pedido"); a TV confere a cada poucos segundos e faz.
+const resumoTitulo = x => ({ midia: x.midia, id: x.id, titulo: x.titulo, ano: x.ano || null, poster: x.poster || null, fundo: x.fundo || null });
+async function mandaPraTV(pedido, aviso = true) {
+  try {
+    await B.gravarConfig('tv:pedido', JSON.stringify({ ...pedido, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), quando: new Date().toISOString() }));
+    if (aviso) toast(pedido.acao === 'tocar' ? `Mandei pra TV: ${pedido.titulo?.titulo || ''}${pedido.segundos ? ' (na cena)' : ''}.` : pedido.acao === 'abrir' ? `Abri na TV: ${pedido.titulo?.titulo || ''}.` : 'Mostrando na TV.');
+    return true;
+  } catch (e) { toast('Não consegui mandar pra TV agora.'); return false; }
+}
+async function imdbDe(x) {
+  const d = await tmdb(`/${x.midia}/${x.id}/external_ids`).catch(() => null);
+  return d?.imdb_id || null;
+}
+// Acha o segundo em que a cena começa: o Gemini lê a legenda do filme (cada fala com o tempo dela).
+// Sem legenda, fica a estimativa ("minuto") que o assistente já deu.
+async function acharCena(x, imdb, t, e, cena, minuto) {
+  const estimativa = minuto ? Math.max(0, minuto * 60 - 20) : null;
+  if (!cena || !imdb) return estimativa;
+  try {
+    const L = await import('./player/legendas.js'), A = await import('./player/addons.js');
+    const tipoV = x.midia === 'tv' ? 'series' : 'movie', videoId = x.midia === 'tv' && t && e ? `${imdb}:${t}:${e}` : imdb;
+    const lista = await A.buscarLegendas([{ url: 'https://opensubtitles-v3.strem.io/manifest.json', nome: 'OpenSubtitles' }], { tipo: tipoV, videoId });
+    const pref = s => /^(eng|en)\b/i.test(s.lang || '') ? 0 : /^(por|pob|pt)/i.test(s.lang || '') ? 1 : 2;
+    let falas = null;
+    for (const sub of lista.sort((a, b) => pref(a) - pref(b)).slice(0, 3)) { try { falas = await L.baixarLegenda(sub.url); break; } catch (err) {} }
+    if (!falas?.length) return estimativa;
+    const mmss = v => `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, '0')}`;
+    const texto = falas.map(f => `[${mmss(f.ini)}] ${f.texto.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ')}`).join('\n').slice(0, 200000);
+    const resp = await geminiTexto('Você acha cenas de filmes e séries pela legenda. Responda somente com JSON: {"segundos": 0, "certeza": "alta"}.',
+      `${x.titulo}${x.ano ? ' (' + x.ano + ')' : ''}${t && e ? `, temporada ${t}, episódio ${e}` : ''}. Cena pedida: ${cena}.` +
+      (minuto ? ` Pela memória, ela é por volta do minuto ${minuto}.` : '') +
+      `\nEm que segundo essa cena começa? Use as falas (e o que acontece entre elas) para achar o começo da cena; numa cena sem fala, ` +
+      `use as falas de antes e de depois. Legenda (minuto:segundo e fala):\n${texto}`, true);
+    const j = JSON.parse(resp.slice(resp.indexOf('{'), resp.lastIndexOf('}') + 1));
+    const seg = Number(j.segundos);
+    return Number.isFinite(seg) && seg > 0 ? Math.max(0, seg - 5) : estimativa;
+  } catch (err) { return estimativa; }
+}
+// Dar play (aqui ou na TV), numa cena quando pediram uma.
+async function tocarPedido(a) {
+  const x = a.x, serie = x.midia === 'tv';
+  let segundos = null;
+  if (a.cena || a.minuto) {
+    toast('Procurando a cena…');
+    const imdb = await imdbDe(x);
+    segundos = await acharCena(x, imdb, a.temporada, a.episodio, a.cena, a.minuto);
+  }
+  if (a.onde === 'tv') {
+    await mandaPraTV({ acao: 'tocar', titulo: resumoTitulo(x), temporada: a.temporada || null, episodio: a.episodio || null, segundos });
+    return;
+  }
+  // Aqui: série sem episódio abre a ficha, que já sabe o episódio certo.
+  if (serie && !(a.temporada && a.episodio)) { abreFicha({ ...x }); return; }
+  const imdb = await imdbDe(x);
+  if (!imdb) { abreFicha({ ...x }); return; }
+  location.href = linkTocar(x.midia, imdb, serie ? a.temporada : null, serie ? a.episodio : null, (segundos || 0) * 1000, { nome: x.titulo, fundo: img(x.fundo, 'w1280') });
+}
+// "📺 Na TV" na conversa: cada resposta (escrita ou falada) aparece também na TV.
+let iaNaTV = !!LS.get('pipoca.ia.natv', false);
+function espelhaNaTV(t) {
+  if (!iaNaTV || !t || (!t.texto && !(t.itens || []).length)) return;
+  mandaPraTV({ acao: 'mostrar', pergunta: t.pergunta && t.pergunta !== '🎙' ? t.pergunta : '', texto: t.texto || '', titulos: (t.itens || []).slice(0, 60).map(s => resumoTitulo(s.x)) }, false);
+}
 // Os perfis citados pelo nome ("Carol", "eu e o Gabriel" vira ["Dutra", "Gabriel"]); sem nome, quem está escolhendo.
 function iaQuem(quem) {
   const nomes = Array.isArray(quem) ? quem.map(n => String(n).toLowerCase()) : [];
@@ -1442,13 +1517,10 @@ function iaExecutar(acoes) {
       marcados.push(`${a.x.titulo}${n}`);
       marcadosComo = `${a.tipo === 'visto' ? 'Já visto' : 'Sem interesse'} para ${a.ids.map(nome).join(' e ')}`;
     }
-    else if (a.tipo === 'abrir') abreFicha({ ...a.x });
-    else if (a.tipo === 'tocar') {
-      // Série: a ficha, que já sabe o episódio certo. Filme: direto no play.
-      if (a.x.midia === 'tv') abreFicha({ ...a.x });
-      else location.href = linkTocar(a.x.midia, a.x.id, null, null, 0, { nome: a.x.titulo, fundo: img(a.x.fundo, 'w1280') });
-      return;
-    } else if (a.tipo === 'continuar') { location.href = a.link; return; }
+    else if (a.tipo === 'mostrar') mandaPraTV({ acao: 'mostrar', texto: a.texto || '', titulos: (a.itens || []).map(s => resumoTitulo(s.x)) });
+    else if (a.tipo === 'abrir') { if (a.onde === 'tv') mandaPraTV({ acao: 'abrir', titulo: resumoTitulo(a.x) }); else abreFicha({ ...a.x }); }
+    else if (a.tipo === 'tocar') { avisa(); tocarPedido(a); return; }
+    else if (a.tipo === 'continuar') { location.href = a.link; return; }
   }
   avisa();
 }
@@ -1484,6 +1556,7 @@ async function perguntarNaBusca(pedido, daFicha = false) {
   if (r) { troca.texto = r.texto ?? r.frase; troca.itens = r.itens; } else troca.erro = textoErroIA();
   iaChat = iaChat.slice(-40);
   guardaConversa();
+  espelhaNaTV(iaChat[iaChat.length - 1]);
   desenhaBusca(); rolaConversa();
   if (r && r.acoes.length) iaExecutar(r.acoes);
 }
@@ -1500,7 +1573,7 @@ function desenhaIA() {
   if (!iaChat.length && !aoVivo) { el.innerHTML = ''; if (naFicha) naFicha.innerHTML = ''; return false; }
   const vivo = aoVivo ? `<div class="aoVivo" data-estado="${aoVivo.estado}"><span class="ponto"></span><b>Ao vivo</b><span>${
     aoVivo.estado === 'conectando' ? 'conectando…' : aoVivo.estado === 'falando' ? 'o Pipoca está falando' : 'pode falar'}</span><button class="chip" id="iaEncerra">Encerrar</button></div>` : '';
-  el.innerHTML = `<div class="iaTopo">${ICO_IA}<span>Conversa com o Pipoca</span><button class="chip" id="iaNova">Nova conversa</button></div>` + vivo +
+  el.innerHTML = `<div class="iaTopo">${ICO_IA}<span>Conversa com o Pipoca</span><button class="chip" id="iaTV" aria-pressed="${iaNaTV}" title="Cada resposta aparece também na TV">📺 Na TV</button><button class="chip" id="iaNova">Nova conversa</button></div>` + vivo +
     iaChat.map((t, i) => (t.pergunta ? `<div class="bolha eu">${t.vivo ? '🎙 ' : ''}${esc(t.pergunta)}</div>` : '') + (
       t.vivo && !t.texto && !t.itens.length ? ''
       : t.texto != null
@@ -1514,6 +1587,11 @@ function desenhaIA() {
 }
 function iaClique(e) {
   if (e.target.closest('#iaEncerra')) { encerraAoVivo(); return; }
+  if (e.target.closest('#iaTV')) {
+    iaNaTV = !iaNaTV; LS.set('pipoca.ia.natv', iaNaTV); desenhaIA();
+    if (iaNaTV) { const ult = [...iaChat].reverse().find(t => t.texto || t.itens?.length); if (ult) espelhaNaTV(ult); toast('As respostas aparecem também na TV.'); }
+    return;
+  }
   if (e.target.closest('#iaNova')) { encerraAoVivo(); iaLimpa(); desenhaBusca(); desenhaIA(); ($('fIAq') || $('qBusca')).focus(); return; }
   const b = e.target.closest('[data-ia]'); if (!b) return;
   const [i, n] = b.dataset.ia.split(':').map(Number);
@@ -1563,8 +1641,9 @@ const LIVE_FUNCOES = [{
   parameters: { type: 'OBJECT', properties: { lembrar: { type: 'ARRAY', items: { type: 'STRING' } }, esquecer: { type: 'ARRAY', items: { type: 'STRING' } } } }
 }, {
   name: 'agir',
-  description: 'Faz algo no Pipoca, só quando pedirem, um título por chamada: "quero" põe o título no Quero ver de alguém; "visto" marca como já visto, com "nota" de 1 a 5 se disserem; "fora" marca como sem interesse (sem "quem", vale para quem está escolhendo); "abrir" abre a ficha; "tocar" dá play; "continuar" continua o número da lista "Vendo agora". Responde ok: true quando deu certo.',
-  parameters: { type: 'OBJECT', properties: { acao: { type: 'STRING', enum: ['quero', 'visto', 'fora', 'abrir', 'tocar', 'continuar'] },
+  description: 'Faz algo no Pipoca, só quando pedirem, um título por chamada: "quero" põe o título no Quero ver de alguém; "visto" marca como já visto, com "nota" de 1 a 5 se disserem; "fora" marca como sem interesse (sem "quem", vale para quem está escolhendo); "abrir" abre a ficha; "tocar" dá play; "continuar" continua o número da lista "Vendo agora"; "mostrar" mostra na TV as capas desta conversa. Com onde "tv", abre ou toca na TV da sala ("coloca Duna na TV"). Para uma cena ("a cena do verme em Duna"), "tocar" com "cena" (descrita com os nomes) e "minuto" (onde ela começa, pelo que você sabe); numa série, também "temporada" e "episodio". Responde ok: true quando deu certo.',
+  parameters: { type: 'OBJECT', properties: { acao: { type: 'STRING', enum: ['quero', 'visto', 'fora', 'abrir', 'tocar', 'continuar', 'mostrar'] },
+    onde: { type: 'STRING', enum: ['aqui', 'tv'] }, cena: { type: 'STRING' }, minuto: { type: 'INTEGER' }, temporada: { type: 'INTEGER' }, episodio: { type: 'INTEGER' },
     nota: { type: 'INTEGER', description: 'de 1 a 5, só com "visto"' },
     titulo: { type: 'STRING' }, ano: { type: 'INTEGER' }, tipo: { type: 'STRING', enum: ['filme', 'serie'] },
     quem: { type: 'ARRAY', items: { type: 'STRING' } }, vendo: { type: 'INTEGER' } }, required: ['acao'] }
@@ -1590,7 +1669,9 @@ function liveSistema(contexto) {
     `existe no catálogo, não cite. Para coisas recentes (lançamentos, notas, prêmios), pesquise no Google; hoje é ${hojeISO()}. ` +
     `Quando contarem algo que vale para as próximas vezes, chame anotar_na_memoria. Só chame agir quando pedirem para pôr na ` +
     `lista, marcar como visto (com nota) ou sem interesse, abrir, dar play ou continuar algo; para vários títulos, uma chamada ` +
-    `para cada. Nunca diga que fez algo antes de agir responder ok: true; se não der certo, diga que não conseguiu. "Esse filme", sem nome, é o último que viram pelo Pipoca.\n\n${contexto}${liveHistorico()}`;
+    `para cada. "Na TV" (coloca na TV, abre na TV, mostra na TV) é a TV da sala: use onde "tv"; a conversa continua aqui. ` +
+    `Uma cena pedida ("a cena do Muad'Dib no verme") vai em "cena" e "minuto"; diga que está procurando a cena. ` +
+    `Nunca diga que fez algo antes de agir responder ok: true; se não der certo, diga que não conseguiu. "Esse filme", sem nome, é o último que viram pelo Pipoca.\n\n${contexto}${liveHistorico()}`;
 }
 
 function liveB64(bytes) {
@@ -1755,6 +1836,7 @@ async function liveMensagem(sessao, msg) {
       const t = sessao.troca;
       if (t.pergunta || t.texto) { t.pergunta = t.pergunta.trim() || '🎙'; t.texto = t.texto.trim(); }
       guardaConversa();
+      espelhaNaTV(t);
     }
     desenhaConversaViva();
   }
@@ -1792,8 +1874,22 @@ async function liveFuncao(sessao, nomeF, args) {
         setTimeout(() => { encerraAoVivo(); location.href = c.link; }, 1500);
         return { ok: true };
       }
+      if (args.acao === 'mostrar') {
+        const t = sessao.troca && !sessao.troca.fechada ? sessao.troca : [...iaChat].reverse().find(x => x.itens?.length);
+        if (!t?.itens?.length) return { ok: false, motivo: 'não há capas na conversa para mostrar' };
+        const ok = await mandaPraTV({ acao: 'mostrar', texto: t.texto || '', titulos: t.itens.map(x => resumoTitulo(x.x)) });
+        return { ok };
+      }
       const s = await iaAcharNoTMDB({ titulo: args.titulo, ano: args.ano, tipo: args.tipo });
       if (!s) return { ok: false, motivo: 'não achei esse título' };
+      // Na TV: a conversa continua aqui no celular.
+      if (args.onde === 'tv' && (args.acao === 'tocar' || args.acao === 'abrir')) {
+        const a = { tipo: args.acao, x: s.x, onde: 'tv', cena: String(args.cena || ''), minuto: Number(args.minuto) || null,
+          temporada: Number(args.temporada) || null, episodio: Number(args.episodio) || null };
+        if (args.acao === 'abrir') return { ok: await mandaPraTV({ acao: 'abrir', titulo: resumoTitulo(s.x) }), titulo: s.x.titulo };
+        await tocarPedido(a);
+        return { ok: true, titulo: s.x.titulo, ano: s.x.ano, na_tv: true, cena: !!a.cena };
+      }
       if (args.acao === 'quero') {
         const nomes = Array.isArray(args.quem) ? args.quem.map(n => String(n).toLowerCase()) : [];
         const ids = nomes.length ? perfis.filter(p => nomes.some(n => n.split(' ')[0] === p.nome.toLowerCase().split(' ')[0])).map(p => p.id) : grupo();
@@ -1806,7 +1902,9 @@ async function liveFuncao(sessao, nomeF, args) {
         iaExecutar([{ tipo: args.acao, x: s.x, ids, nota: Number(args.nota) || null }]);
         return { ok: true, titulo: s.x.titulo, ano: s.x.ano, quem: ids.map(nome), nota: args.acao === 'visto' ? Number(args.nota) || null : null };
       }
-      setTimeout(() => { encerraAoVivo(); iaExecutar([{ tipo: args.acao, x: s.x }]); }, 1500);
+      const aqui = { tipo: args.acao, x: s.x, cena: String(args.cena || ''), minuto: Number(args.minuto) || null,
+        temporada: Number(args.temporada) || null, episodio: Number(args.episodio) || null };
+      setTimeout(() => { encerraAoVivo(); iaExecutar([aqui]); }, 1500);
       return { ok: true };
     }
   } catch (e) { return { ok: false }; }
@@ -2821,7 +2919,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612291505';
+const VERSAO = '202612291533';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;
