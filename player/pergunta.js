@@ -105,7 +105,7 @@ async function modelosIA(chave) {
   return lista;
 }
 
-async function gemini(chave, sistema, mensagem) {
+async function gemini(chave, sistema, mensagem, historico = []) {
   erro = 'modelo';
   const fim = Date.now() + 70000;
   const caidos = new Set();
@@ -123,7 +123,7 @@ async function gemini(chave, sistema, mensagem) {
       const config = { maxOutputTokens: 3000 };
       if (!pesquisar) config.responseMimeType = 'application/json';
       if (pensar) config.thinkingConfig = { thinkingLevel: pensar };
-      const corpo = { system_instruction: { parts: [{ text: sistema }] }, contents: [{ role: 'user', parts: [{ text: mensagem }] }], generationConfig: config };
+      const corpo = { system_instruction: { parts: [{ text: sistema }] }, contents: [...historico, { role: 'user', parts: [{ text: mensagem }] }], generationConfig: config };
       if (pesquisar) corpo.tools = [{ google_search: {} }];
       const ctl = new AbortController();
       const t = setTimeout(() => ctl.abort(), Math.min(pesquisar ? 35000 : 25000, Math.max(5000, fim - Date.now())));
@@ -179,7 +179,20 @@ async function mudarMemoria(c, lembrar, esquecer) {
   if (!error) c.memoria = nova;
 }
 
-let anterior = null;
+// A mesma conversa do assistente do Pipoca (guardada no aparelho): o que foi falado na busca, na
+// ficha ou ao vivo continua aqui, e o que for perguntado aqui aparece lá.
+function conversaGuardada() {
+  try {
+    const g = JSON.parse(localStorage.getItem('pipoca.ia.chat') || 'null');
+    return g && Date.now() - g.t < 6 * 3600e3 && Array.isArray(g.chat) ? g.chat : [];
+  } catch (_) { return []; }
+}
+function guardaNaConversa(troca) {
+  try {
+    const chat = [...conversaGuardada(), troca].slice(-40);
+    localStorage.setItem('pipoca.ia.chat', JSON.stringify({ t: Date.now(), chat }));
+  } catch (_) {}
+}
 async function perguntar(c, ctx, pergunta, gente) {
   let onde = ctx.nome || 'o título';
   if (ctx.tipo === 'series' && ctx.temporada != null) onde += `, temporada ${ctx.temporada}, episódio ${ctx.episodio}`;
@@ -197,16 +210,18 @@ async function perguntar(c, ctx, pergunta, gente) {
     'esquecer algo, ponha em "esquecer" o texto exato da anotação. Não anote o que já está nas anotações. ' +
     'Responda somente com JSON, neste formato: {"frase": "a resposta", "titulos": [{"titulo": "título original", "ano": 2014, ' +
     '"tipo": "filme" ou "serie", "motivo": "em até 12 palavras"}], "lembrar": [], "esquecer": []}';
-  const antes = anterior ? `Pergunta anterior: ${anterior.pergunta}\nSua resposta: ${anterior.frase}\n(Se a pergunta nova continuar essa, use isso.)\n\n` : '';
+  const historico = conversaGuardada().filter((t) => t.pergunta && t.texto).slice(-12).flatMap((t) => [
+    { role: 'user', parts: [{ text: t.pergunta }] }, { role: 'model', parts: [{ text: t.texto }] }]);
+  const antes = '';
   const mensagem = `${antes}Anotações sobre a casa: ${c.memoria.length ? c.memoria.join(' | ') : 'nenhuma ainda'}.\n` +
     `Assistindo agora: ${onde}\n\nPergunta: ${pergunta}`;
-  const texto = await gemini(c.chave, sistema, mensagem);
+  const texto = await gemini(c.chave, sistema, mensagem, historico);
   if (!texto) return null;
   const a = texto.indexOf('{'), b = texto.lastIndexOf('}');
   let lido;
   try { lido = JSON.parse(texto.slice(a, b + 1)); } catch (_) { erro = 'formato'; return null; }
   const frase = String(lido.frase || '');
-  anterior = { pergunta, frase };
+  guardaNaConversa({ pergunta: `${pergunta} (vendo ${ctx.nome || "o título"}, aos ${ctx.minuto} min)`, texto: frase, vivo: false, itens: [] });
   const lembrar = Array.isArray(lido.lembrar) ? lido.lembrar : [];
   const esquecer = Array.isArray(lido.esquecer) ? lido.esquecer : [];
   if (lembrar.length || esquecer.length) await mudarMemoria(c, lembrar, esquecer).catch(() => {});

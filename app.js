@@ -520,7 +520,7 @@ addEventListener('keydown', e => {
 // ---------- Folhas: ficha, nota, perfis
 let voltaFoco = null;
 function abre(html) { voltaFoco = document.activeElement; $('sheet').innerHTML = html; $('fundo').hidden = false; $('sheet').scrollTop = 0; setTimeout(() => $('sheet').querySelector('button')?.focus(), 30); }
-function fecha() { $('fundo').hidden = true; $('sheet').innerHTML = ''; pilhaTelas = []; telaAtual = null; fichaAtual = null; voltaFoco?.focus?.(); }
+function fecha() { $('fundo').hidden = true; $('sheet').innerHTML = ''; pilhaTelas = []; telaAtual = null; fichaAtual = null; iaFoco = null; voltaFoco?.focus?.(); }
 // Ficha → semelhante → diretor → filme… o botão ‹ volta pela mesma trilha.
 let pilhaTelas = [], telaAtual = null;
 function empilha(nova, voltando) {
@@ -621,30 +621,22 @@ function abreFicha(x, voltando = false) {
   preencheExt(x, true);
 }
 // "Perguntar" na ficha: perguntas sobre o filme ou a série, com a resposta ali mesmo.
+const ICO_MIC = '<svg class="icoia" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>';
+// "Perguntar" na ficha: o mesmo assistente da busca, com a mesma conversa (continua dela) e o
+// microfone do modo ao vivo. As perguntas sem nome falam deste título.
 function abrePerguntaFicha(x) {
   const box = $('fIA'); if (!box) return;
   if (!IA_CHAVE) { toast(DEMO ? 'O assistente não funciona no modo demonstração.' : 'Para perguntar, coloque a chave do Gemini em Perfis.'); return; }
-  if (!box.hidden) { box.hidden = true; return; }
+  if (!box.hidden) { box.hidden = true; box.innerHTML = ''; iaFoco = null; return; }
   box.hidden = false;
-  box.innerHTML = `<form id="fIAf"><input id="fIAq" type="text" enterkeyhint="send" autocomplete="off" placeholder="Vale a pena? Precisa ver o primeiro?" aria-label="Pergunta sobre ${esc(x.titulo)}"><button class="perguntar" type="submit">${ICO_IA}Perguntar</button></form><div id="fIAr"></div>`;
-  $('fIAf').onsubmit = e => { e.preventDefault(); perguntaFicha(x, $('fIAq').value); };
-  $('fIAq').focus();
-}
-let fichaIAVez = 0;
-async function perguntaFicha(x, pergunta) {
-  pergunta = String(pergunta || '').trim();
-  const out = $('fIAr'); if (!pergunta || !out) return;
-  $('fIAq').blur();
-  const vez = ++fichaIAVez;
-  out.innerHTML = `<p class="iapensa">${ICO_IA}Pensando…</p>`;
   const sobre = [x.orig && x.orig !== x.titulo ? `${x.titulo} (${x.orig})` : x.titulo, tipo(x), x.ano ? 'de ' + x.ano : ''].filter(Boolean).join(', ');
-  const r = await perguntarIA(pergunta, false, sobre).catch(() => null);
-  if (vez !== fichaIAVez || !$('fIAr') || chave(fichaAtual || {}) !== chave(x)) return;
-  if (!r) { $('fIAr').innerHTML = `<p class="nada">${esc(textoErroIA())}</p>`; return; }
-  $('fIAr').innerHTML = `<p class="iafrase">${ICO_IA}<span>${esc(r.frase)}</span></p>` + (r.itens.length
-    ? `<div class="fil">${r.itens.map((s, n) => `<button class="pc" data-fia="${n}"><span class="th">${capaHTML(s.x, 'w185')}</span><b>${esc(s.x.titulo)}</b><small>${esc(s.motivo || [s.x.ano, tipo(s.x)].filter(Boolean).join(' · '))}</small></button>`).join('')}</div>` : '');
-  $('fIAr').querySelectorAll('[data-fia]').forEach(b => b.onclick = () => { const s = r.itens[+b.dataset.fia]; if (s) abreFicha({ ...s.x }); });
-  if (r.acoes.length) iaExecutar(r.acoes);
+  iaFoco = { k: chave(x), sobre };
+  box.innerHTML = `<div id="fIAr" class="ia fichaConversa"></div><form id="fIAf"><input id="fIAq" type="text" enterkeyhint="send" autocomplete="off" placeholder="Vale a pena? Precisa ver o primeiro?" aria-label="Pergunta sobre ${esc(x.titulo)}"><button class="perguntar mic" id="fIAmic" type="button" aria-label="Conversar ao vivo com o Pipoca" title="Ao vivo">${ICO_MIC}</button><button class="perguntar mic" type="submit" aria-label="Perguntar">${ICO_IA}</button></form>`;
+  $('fIAf').onsubmit = e => { e.preventDefault(); perguntarNaBusca($('fIAq').value, true); };
+  $('fIAmic').onclick = () => abreAoVivo();
+  $('fIAr').addEventListener('click', iaClique);
+  desenhaIA();
+  $('fIAq').focus();
 }
 async function carregaDetalhes(x) {
   const k = chave(x);
@@ -1038,7 +1030,16 @@ $('resBusca').addEventListener('keydown', e => { if (e.key === 'Enter' && e.targ
 // "toca o primeiro", "continua o filme francês").
 const ICO_IA = '<svg class="icoia" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 2.5l1.9 5.6 5.6 1.9-5.6 1.9L10 17.5l-1.9-5.6L2.5 10l5.6-1.9z"/><path d="M18.5 13.5l1 2.9 2.9 1-2.9 1-1 2.9-1-2.9-2.9-1 2.9-1z"/></svg>';
 // A conversa da busca com o assistente: as últimas trocas vão junto a cada pergunta.
-let iaChat = [];
+// A conversa com o assistente fica guardada no aparelho por 6 horas: continua na busca, na ficha,
+// no player (Perguntar) e ao reabrir o Pipoca.
+let iaChat = (() => { const g = LS.get('pipoca.ia.chat', null); return g && Date.now() - g.t < 6 * 3600e3 && Array.isArray(g.chat) ? g.chat : []; })();
+// Conversa aberta na ficha de um título: as perguntas sem nome falam dele.
+let iaFoco = null;
+function guardaConversa() {
+  const chat = iaChat.filter(t => t.texto != null || t.vivo).slice(-40).map(t => ({ pergunta: t.pergunta || '', texto: t.texto ?? '', vivo: !!t.vivo,
+    itens: (t.itens || []).slice(0, 60).map(s => ({ x: s.x, motivo: s.motivo || '' })) }));
+  LS.set('pipoca.ia.chat', { t: Date.now(), chat });
+}
 const IA_TROCAS = 12;
 const historicoIA = () => iaChat.filter(t => t.texto != null && t.pergunta && t.texto).slice(-IA_TROCAS).flatMap(t => [
   { role: 'user', parts: [{ text: t.pergunta }] },
@@ -1277,15 +1278,16 @@ function iaExecutar(acoes) {
 // Na busca: a resposta do assistente fica no lugar da busca por nome.
 let iaPerguntando = false, iaVez = 0;
 const iaTemConversa = () => iaChat.length > 0;
-async function perguntarNaBusca(pedido) {
+async function perguntarNaBusca(pedido, daFicha = false) {
   pedido = String(pedido || '').trim();
   if (!pedido) return;
+  const campo = daFicha ? $('fIAq') : $('qBusca');
   if (aoVivo?.ws?.readyState === 1) {
     // Com a conversa ao vivo aberta, o que for escrito vai para ela.
     aoVivo.ws.send(JSON.stringify({ realtimeInput: { text: pedido } }));
     if (!aoVivo.troca || aoVivo.troca.fechada) iaChat.push(aoVivo.troca = { pergunta: '', texto: '', itens: [], vivo: true });
     aoVivo.troca.pergunta += pedido;
-    $('qBusca').value = ''; desenhaBusca(); return;
+    if (campo) campo.value = ''; desenhaBusca(); return;
   }
   if (!IA_CHAVE) { toast(DEMO ? 'O assistente não funciona no modo demonstração.' : 'Para perguntar, coloque a chave do Gemini em Perfis.'); return; }
   if (iaPerguntando) return;
@@ -1293,27 +1295,31 @@ async function perguntarNaBusca(pedido) {
   if (ultima && ultima.pergunta === pedido && ultima.texto != null) return;
   const vez = ++iaVez;
   // O campo fica livre para a próxima mensagem; a pergunta vira uma bolha.
-  const q = $('qBusca'); if (q.value.trim() === pedido) q.value = '';
-  clearTimeout(busca.t); buscaTexto = ''; buscaRes = null; buscaEstado = '';
+  if (campo && campo.value.trim() === pedido) campo.value = '';
+  if (!daFicha) { clearTimeout(busca.t); buscaTexto = ''; buscaRes = null; buscaEstado = ''; }
   const troca = { pergunta: pedido, texto: null, itens: [], erro: '' };
   iaChat.push(troca);
   iaPerguntando = true; desenhaBusca(); rolaConversa();
-  const r = await perguntarIA(pedido, false, null, true).catch(() => null);
+  const r = await perguntarIA(pedido, false, daFicha && iaFoco ? iaFoco.sobre : null, true).catch(() => null);
   if (vez !== iaVez) return;
   iaPerguntando = false;
   if (r) { troca.texto = r.texto ?? r.frase; troca.itens = r.itens; } else troca.erro = textoErroIA();
   iaChat = iaChat.slice(-40);
+  guardaConversa();
   desenhaBusca(); rolaConversa();
   if (r && r.acoes.length) iaExecutar(r.acoes);
 }
-function iaLimpa() { iaVez++; iaChat = []; iaPerguntando = false; }
+function iaLimpa() { iaVez++; iaChat = []; iaPerguntando = false; guardaConversa(); }
 function rolaConversa() {
+  const fr = $('fIAr');
+  if (fr && !fr.closest('[hidden]')) { fr.scrollTop = fr.scrollHeight; return; }
   const ultima = document.querySelector('#resIA .bolha.eu:last-of-type');
   ultima?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
 }
 function desenhaIA() {
   const el = $('resIA'); if (!el) return false;
-  if (!iaChat.length && !aoVivo) { el.innerHTML = ''; return false; }
+  const naFicha = $('fIAr');
+  if (!iaChat.length && !aoVivo) { el.innerHTML = ''; if (naFicha) naFicha.innerHTML = ''; return false; }
   const vivo = aoVivo ? `<div class="aoVivo" data-estado="${aoVivo.estado}"><span class="ponto"></span><b>Ao vivo</b><span>${
     aoVivo.estado === 'conectando' ? 'conectando…' : aoVivo.estado === 'falando' ? 'o Pipoca está falando' : 'pode falar'}</span><button class="chip" id="iaEncerra">Encerrar</button></div>` : '';
   el.innerHTML = `<div class="iaTopo">${ICO_IA}<span>Conversa com o Pipoca</span><button class="chip" id="iaNova">Nova conversa</button></div>` + vivo +
@@ -1324,15 +1330,18 @@ function desenhaIA() {
           ? `<div class="grade iagrade">${t.itens.map((s, n) => `<button class="pc" data-ia="${i}:${n}"><span class="th">${capaHTML(s.x, 'w185')}</span><b>${esc(s.x.titulo)}</b><small>${esc(s.motivo || [s.x.ano, tipo(s.x)].filter(Boolean).join(' · '))}</small></button>`).join('')}</div>` : '')
         : t.erro ? `<div class="bolha pipoca erro">${esc(t.erro)}</div>`
         : `<p class="iapensa">${ICO_IA}Pensando…</p>`)).join('');
+  // A mesma conversa aparece na ficha, quando o Perguntar dela está aberto.
+  if (naFicha) { naFicha.innerHTML = el.innerHTML; naFicha.scrollTop = naFicha.scrollHeight; }
   return true;
 }
-$('resIA').addEventListener('click', e => {
+function iaClique(e) {
   if (e.target.closest('#iaEncerra')) { encerraAoVivo(); return; }
-  if (e.target.closest('#iaNova')) { encerraAoVivo(); iaLimpa(); desenhaBusca(); $('qBusca').focus(); return; }
+  if (e.target.closest('#iaNova')) { encerraAoVivo(); iaLimpa(); desenhaBusca(); desenhaIA(); ($('fIAq') || $('qBusca')).focus(); return; }
   const b = e.target.closest('[data-ia]'); if (!b) return;
   const [i, n] = b.dataset.ia.split(':').map(Number);
   const s = iaChat[i]?.itens[n]; if (s) abreFicha({ ...s.x });
-});
+}
+$('resIA').addEventListener('click', iaClique);
 $('bAoVivo').addEventListener('click', e => { e.preventDefault(); abreAoVivo(); });
 
 $('perguntarTopo').addEventListener('click', () => {
@@ -1382,6 +1391,15 @@ const LIVE_FUNCOES = [{
     quem: { type: 'ARRAY', items: { type: 'STRING' } }, vendo: { type: 'INTEGER' } }, required: ['acao'] }
 }];
 
+// O que já foi conversado (escrito ou falado), para ele lembrar quando o microfone abre de novo.
+function liveHistorico() {
+  const trocas = iaChat.filter(t => (t.pergunta && t.pergunta !== '🎙') || t.texto).slice(-12);
+  if (!trocas.length) return '';
+  return '\n\nA conversa até agora (continue dela, sem repetir o que já disse):\n' + trocas.map(t => {
+    const titulos = (t.itens || []).slice(0, 30).map(s => s.x.titulo).join('; ');
+    return `Pessoa: ${t.pergunta && t.pergunta !== '🎙' ? t.pergunta : '(falou)'}\nPipoca: ${t.texto || ''}${titulos ? `\n(Capas na tela: ${titulos})` : ''}`;
+  }).join('\n');
+}
 function liveSistema(contexto) {
   return `Você é o Pipoca, o assistente de filmes e séries de uma casa (eles falam português do Brasil e moram no Reino Unido). ` +
     `Esta é uma conversa por voz, ao vivo: fale sempre em português do Brasil, de um jeito natural, simpático e direto, como um ` +
@@ -1391,7 +1409,7 @@ function liveSistema(contexto) {
     `o pedido ao pé da letra; para sugestões do que ver agora, use o gosto de quem vai assistir e evite o que alguém já viu ou não ` +
     `quer. Só títulos que existem de verdade. Para coisas recentes (lançamentos, notas, prêmios), pesquise no Google; hoje é ${hojeISO()}. ` +
     `Quando contarem algo que vale para as próximas vezes, chame anotar_na_memoria. Só chame agir quando pedirem para pôr na ` +
-    `lista, abrir, dar play ou continuar algo. "Esse filme", sem nome, é o último que viram pelo Pipoca.\n\n${contexto}`;
+    `lista, abrir, dar play ou continuar algo. "Esse filme", sem nome, é o último que viram pelo Pipoca.\n\n${contexto}${liveHistorico()}`;
 }
 
 function liveB64(bytes) {
@@ -1429,40 +1447,82 @@ async function abreAoVivo() {
   }
   sessao.saida = new Ctx();
   sessao.entrada = new Ctx();
-  const { contexto, vendoAgora } = contextoIA();
-  sessao.vendoAgora = vendoAgora;
+  const ctx = contextoIA();
+  const contexto = ctx.contexto + (iaFoco ? `\nFicha aberta: ${iaFoco.sobre} (perguntas sem nome falam deste título; não conte nada da história além da sinopse, a não ser que peçam).` : '');
+  sessao.vendoAgora = ctx.vendoAgora;
   const setup = modelo => ({ setup: {
     model: 'models/' + modelo,
     generationConfig: { responseModalities: ['AUDIO'] },
     systemInstruction: { parts: [{ text: liveSistema(contexto) }] },
     tools: [{ functionDeclarations: LIVE_FUNCOES }, { googleSearch: {} }],
-    inputAudioTranscription: {}, outputAudioTranscription: {}
+    inputAudioTranscription: {}, outputAudioTranscription: {},
+    // Retomada: se a conexão cair, volta para a mesma conversa (com o "handle" que o servidor manda).
+    sessionResumption: sessao.handle ? { handle: sessao.handle } : {},
+    // Janela deslizante: a conversa pode ir longe sem estourar o limite.
+    contextWindowCompression: { slidingWindow: {} }
   } });
+  sessao.setup = setup;
   // Tenta os modelos ao vivo do mais novo para o mais velho, até um aceitar.
   for (const modelo of await modelosLive()) {
     if (aoVivo !== sessao) return;
-    const ok = await new Promise(resolve => {
-      let ws;
-      try { ws = new WebSocket(LIVE_URL + '?key=' + encodeURIComponent(IA_CHAVE)); } catch (e) { resolve(false); return; }
-      ws.binaryType = 'arraybuffer';
-      const tempo = setTimeout(() => { try { ws.close(); } catch (e) {} resolve(false); }, 12000);
-      ws.onopen = () => ws.send(JSON.stringify(setup(modelo)));
-      ws.onmessage = ev => {
-        const msg = liveLe(ev.data);
-        if (msg?.setupComplete) { clearTimeout(tempo); sessao.ws = ws; ws.onmessage = e2 => liveMensagem(sessao, liveLe(e2.data)); ws.onclose = () => { if (aoVivo === sessao) encerraAoVivo('caiu'); }; resolve(true); }
-      };
-      ws.onerror = () => {};
-      ws.onclose = () => { clearTimeout(tempo); resolve(false); };
-    });
-    if (ok) break;
+    if (await liveConecta(sessao, modelo)) break;
   }
   if (aoVivo !== sessao) return;
   if (!sessao.ws) { encerraAoVivo('falhou'); return; }
   sessao.estado = 'ouvindo';
   liveMicrofone(sessao);
-  // A sessão ao vivo tem tempo limitado: encerra sozinha depois de 10 minutos.
-  sessao.limite = setTimeout(() => { if (aoVivo === sessao) encerraAoVivo('tempo'); }, 10 * 60000);
+  // Por segurança (microfone aberto esquecido), encerra sozinha depois de 30 minutos.
+  sessao.limite = setTimeout(() => { if (aoVivo === sessao) encerraAoVivo('tempo'); }, 30 * 60000);
   desenhaBusca();
+}
+// Abre o WebSocket e manda o setup; resolve true quando o servidor confirma.
+function liveConecta(sessao, modelo) {
+  return new Promise(resolve => {
+    let ws;
+    try { ws = new WebSocket(LIVE_URL + '?key=' + encodeURIComponent(IA_CHAVE)); } catch (e) { resolve(false); return; }
+    ws.binaryType = 'arraybuffer';
+    const tempo = setTimeout(() => { try { ws.close(); } catch (e) {} resolve(false); }, 12000);
+    ws.onopen = () => ws.send(JSON.stringify(sessao.setup(modelo)));
+    ws.onmessage = ev => {
+      const msg = liveLe(ev.data);
+      if (msg?.sessionResumptionUpdate) liveHandle(sessao, msg.sessionResumptionUpdate);
+      if (!msg?.setupComplete) return;
+      clearTimeout(tempo);
+      sessao.ws = ws; sessao.modelo = modelo;
+      ws.onmessage = e2 => liveMensagem(sessao, liveLe(e2.data));
+      ws.onclose = e2 => { if (aoVivo === sessao && sessao.ws === ws) liveCaiu(sessao, e2); };
+      resolve(true);
+    };
+    ws.onerror = () => {};
+    ws.onclose = e => { clearTimeout(tempo); sessao.ultimoFecho = e; resolve(false); };
+  });
+}
+function liveHandle(sessao, u) {
+  if (u.resumable !== false && u.newHandle) sessao.handle = u.newHandle;
+}
+// A conexão caiu (ou o servidor avisou que vai fechar): reconecta sozinha, na mesma conversa.
+async function liveCaiu(sessao, fecho) {
+  if (aoVivo !== sessao || sessao.reconectando) return;
+  console.warn('Pipoca ao vivo: conexão fechou', fecho?.code, fecho?.reason);
+  sessao.reconectando = true;
+  const velho = sessao.ws; sessao.ws = null;
+  if (velho) { velho.onclose = null; velho.onmessage = null; try { velho.close(); } catch (e) {} }
+  sessao.estado = 'conectando'; desenhaConversaViva();
+  let ok = false;
+  for (let tentativa = 0; tentativa < 3 && !ok && aoVivo === sessao; tentativa++) {
+    if (tentativa) await new Promise(r => setTimeout(r, 800 * tentativa));
+    ok = await liveConecta(sessao, sessao.modelo);
+    // A retomada não deu (o "handle" venceu): conexão nova, com a conversa até agora nas instruções.
+    if (!ok && sessao.handle) { sessao.handle = null; ok = await liveConecta(sessao, sessao.modelo); }
+  }
+  sessao.reconectando = false;
+  if (aoVivo !== sessao) return;
+  if (!ok) {
+    const f = sessao.ultimoFecho || fecho;
+    encerraAoVivo('caiu', f?.reason || (f?.code ? 'código ' + f.code : ''));
+    return;
+  }
+  sessao.estado = 'ouvindo'; desenhaConversaViva();
 }
 function liveLe(dados) {
   try { return JSON.parse(typeof dados === 'string' ? dados : new TextDecoder().decode(dados)); } catch (e) { return null; }
@@ -1513,6 +1573,7 @@ async function liveMensagem(sessao, msg) {
       sessao.troca.fechada = true; sessao.estado = 'ouvindo';
       const t = sessao.troca;
       if (t.pergunta || t.texto) { t.pergunta = t.pergunta.trim() || '🎙'; t.texto = t.texto.trim(); }
+      guardaConversa();
     }
     desenhaConversaViva();
   }
@@ -1522,7 +1583,9 @@ async function liveMensagem(sessao, msg) {
     if (aoVivo === sessao && sessao.ws?.readyState === 1) sessao.ws.send(JSON.stringify({ toolResponse: { functionResponses: respostas } }));
     desenhaConversaViva();
   }
-  if (msg.goAway) encerraAoVivo('tempo');
+  if (msg.sessionResumptionUpdate) liveHandle(sessao, msg.sessionResumptionUpdate);
+  // O servidor avisa um pouco antes de fechar: já reconecta na mesma conversa.
+  if (msg.goAway) liveCaiu(sessao, { reason: 'goAway' });
 }
 async function liveFuncao(sessao, nomeF, args) {
   try {
@@ -1559,7 +1622,7 @@ async function liveFuncao(sessao, nomeF, args) {
   } catch (e) { return { ok: false }; }
   return { ok: false, motivo: 'função desconhecida' };
 }
-function encerraAoVivo(motivo) {
+function encerraAoVivo(motivo, detalhe) {
   const sessao = aoVivo; if (!sessao) return;
   aoVivo = null;
   clearTimeout(sessao.limite);
@@ -1571,8 +1634,9 @@ function encerraAoVivo(motivo) {
   // As trocas faladas ficam na conversa como texto (as vazias saem).
   for (const t of iaChat) if (t.vivo) { t.fechada = true; t.pergunta = (t.pergunta || '').trim() || '🎙'; t.texto = (t.texto || '').trim(); }
   iaChat = iaChat.filter(t => !(t.vivo && t.pergunta === '🎙' && !t.texto && !t.itens.length));
+  guardaConversa();
   if (motivo === 'falhou') toast('Não consegui abrir a conversa ao vivo agora. Tente de novo daqui a pouco.');
-  else if (motivo === 'caiu') toast('A conversa ao vivo caiu. Toque no microfone para voltar.');
+  else if (motivo === 'caiu') toast(`A conversa ao vivo caiu${detalhe ? ' (' + String(detalhe).slice(0, 80) + ')' : ''}. Toque no microfone para voltar: ele continua de onde parou.`);
   else if (motivo === 'tempo') toast('A conversa ao vivo terminou (tempo máximo). Toque no microfone para continuar.');
   desenhaBusca();
 }
@@ -2564,7 +2628,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612291333';
+const VERSAO = '202612291342';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;

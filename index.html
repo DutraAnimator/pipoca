@@ -6,7 +6,7 @@
 <title>Pipoca</title>
 <meta name="description" content="Sugestões de filmes, séries, animações, animes e documentários para a casa: arraste para a direita o que quer ver, para a esquerda o que já viu.">
 <meta name="theme-color" content="#17080d">
-<script src="tema.js?v=202612291333"></script>
+<script src="tema.js?v=202612291342"></script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -245,6 +245,8 @@ svg.mk{width:18px;height:18px}
 .chip.pais .bandeira{border-radius:2px;flex:none}
 .chipsFicha{display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap;margin:10px 0 0}
 .fichaIA{margin:12px 0 0}.fichaIA[hidden]{display:none}
+.fichaConversa{max-height:52vh;overflow:auto;margin-bottom:8px}.fichaConversa:empty{display:none}
+#fIAf .perguntar.mic{margin-left:2px}
 #fIAf{display:flex;gap:8px;margin-bottom:8px}
 #fIAf input{flex:1;min-width:0;padding:10px 14px;border-radius:14px;border:1px solid var(--line,rgba(255,255,255,.14));background:var(--panel);color:var(--ink);font:inherit;font-size:16px}
 </style>
@@ -410,7 +412,7 @@ button.cartaNoite img{pointer-events:none;-webkit-user-drag:none}
 
 <script src="config.js"></script>
 <script src="vendor/supabase.js"></script>
-<script src="app.js?v=202612291333"></script>
+<script src="app.js?v=202612291342"></script>
 <style>
 /* Tela grande e deitada (Tesla, computador, TV): o Pipoca ocupa a tela toda, como na Apple TV.
    As seções vão para uma coluna à esquerda e tudo cresce. */
