@@ -1040,7 +1040,7 @@ const ICO_IA = '<svg class="icoia" viewBox="0 0 24 24" fill="currentColor" aria-
 // A conversa da busca com o assistente: as últimas trocas vão junto a cada pergunta.
 let iaChat = [];
 const IA_TROCAS = 12;
-const historicoIA = () => iaChat.filter(t => t.texto != null).slice(-IA_TROCAS).flatMap(t => [
+const historicoIA = () => iaChat.filter(t => t.texto != null && t.pergunta && t.texto).slice(-IA_TROCAS).flatMap(t => [
   { role: 'user', parts: [{ text: t.pergunta }] },
   { role: 'model', parts: [{ text: JSON.stringify({ texto: t.texto, titulos: t.itens.map(s => ({ titulo: s.x.titulo, ano: s.x.ano || null })) }) }] }
 ]);
@@ -1152,8 +1152,8 @@ async function iaMudarMemoria(lembrar, esquecer) {
 // interno: a fileira "O Pipoca acha que vocês vão curtir" (sem conversa, sem ações, sem pesquisa).
 // ficha: o título da ficha aberta, para perguntas sobre ele ("vale a pena?", "precisa ver o primeiro?").
 // conversa: manda o histórico da conversa da busca (as últimas trocas) junto.
-async function perguntarIA(pedido, interno = false, ficha = null, conversa = false) {
-  if (!IA_CHAVE) return null;
+// O que o assistente sabe da casa: o gosto de cada um, a memória, o último que viram e o que estão vendo.
+function contextoIA() {
   const rows = [...marc.values()];
   const ano = r => r.ano ? ` (${r.ano})` : '';
   const gosto = perfis.map(p => {
@@ -1171,6 +1171,17 @@ async function perguntarIA(pedido, interno = false, ficha = null, conversa = fal
   if (ult && nomeDe(ult[0])) ultimo = `${nomeDe(ult[0])} (em ${String(ult[1]).slice(0, 10)}, com ${(assistidos[ult[0]] || []).map(nome).join(', ')})`;
   const vendoAgora = (nuvioNuvem || continuarCopia() || []).slice(0, 8);
   const vendo = vendoAgora.map((c, i) => `[${i}] ${c.nome}${c.ep ? ' (' + c.ep + ')' : ''}`);
+  const contexto = `Quem vai assistir: ${grupo().map(nome).join(', ')}.\n` +
+    `Anotações sobre a casa: ${iaMemoria.length ? iaMemoria.join(' | ') : 'nenhuma ainda'}.\n` +
+    `Último que viram pelo Pipoca: ${ultimo || 'nenhum ainda'}.\n` +
+    `Vendo agora (para continuar): ${vendo.length ? vendo.join('; ') : 'nada'}.\n` +
+    `Viram juntos pelo Pipoca: ${juntos.join('; ')}.\nGosto da casa:\n${gosto.join('\n')}`;
+  return { contexto, vendoAgora };
+}
+
+async function perguntarIA(pedido, interno = false, ficha = null, conversa = false) {
+  if (!IA_CHAVE) return null;
+  const { contexto, vendoAgora } = contextoIA();
   const sistema = `Você é o Pipoca, o assistente de filmes e séries de uma casa (eles falam português do Brasil e moram no Reino Unido). ` +
     `Você conversa com eles como um amigo que entende muito de cinema: responda do jeito que a pergunta pedir, curto ou ` +
     `longo, com listas no texto quando ajudar (quem dirigiu, se vale a pena, curiosidades, os mais aclamados, os 100% no ` +
@@ -1204,11 +1215,7 @@ async function perguntarIA(pedido, interno = false, ficha = null, conversa = fal
     `"titulos": [{"titulo": "título original", "ano": 2014, "tipo": "filme" ou "serie", ` +
     `"motivo": "por que está na lista, em até 12 palavras"}], "lembrar": [], "esquecer": [], "acoes": []}\n\n` +
     // O contexto da casa vai aqui (e não em cada mensagem), para a conversa não repetir tudo a cada troca.
-    `Quem vai assistir: ${grupo().map(nome).join(', ')}.\n` +
-    `Anotações sobre a casa: ${iaMemoria.length ? iaMemoria.join(' | ') : 'nenhuma ainda'}.\n` +
-    `Último que viram pelo Pipoca: ${ultimo || 'nenhum ainda'}.\n` +
-    `Vendo agora (para continuar): ${vendo.length ? vendo.join('; ') : 'nada'}.\n` +
-    `Viram juntos pelo Pipoca: ${juntos.join('; ')}.\nGosto da casa:\n${gosto.join('\n')}`;
+    contexto;
   const mensagem = (ficha ? `Ficha aberta: ${ficha}\n` : '') + pedido;
   const texto = await geminiTexto(sistema, mensagem, interno, conversa && !interno ? historicoIA() : []);
   if (!texto) return null;
@@ -1273,6 +1280,13 @@ const iaTemConversa = () => iaChat.length > 0;
 async function perguntarNaBusca(pedido) {
   pedido = String(pedido || '').trim();
   if (!pedido) return;
+  if (aoVivo?.ws?.readyState === 1) {
+    // Com a conversa ao vivo aberta, o que for escrito vai para ela.
+    aoVivo.ws.send(JSON.stringify({ realtimeInput: { text: pedido } }));
+    if (!aoVivo.troca || aoVivo.troca.fechada) iaChat.push(aoVivo.troca = { pergunta: '', texto: '', itens: [], vivo: true });
+    aoVivo.troca.pergunta += pedido;
+    $('qBusca').value = ''; desenhaBusca(); return;
+  }
   if (!IA_CHAVE) { toast(DEMO ? 'O assistente não funciona no modo demonstração.' : 'Para perguntar, coloque a chave do Gemini em Perfis.'); return; }
   if (iaPerguntando) return;
   const ultima = iaChat[iaChat.length - 1];
@@ -1299,10 +1313,13 @@ function rolaConversa() {
 }
 function desenhaIA() {
   const el = $('resIA'); if (!el) return false;
-  if (!iaChat.length) { el.innerHTML = ''; return false; }
-  el.innerHTML = `<div class="iaTopo">${ICO_IA}<span>Conversa com o Pipoca</span><button class="chip" id="iaNova">Nova conversa</button></div>` +
-    iaChat.map((t, i) => `<div class="bolha eu">${esc(t.pergunta)}</div>` + (
-      t.texto != null
+  if (!iaChat.length && !aoVivo) { el.innerHTML = ''; return false; }
+  const vivo = aoVivo ? `<div class="aoVivo" data-estado="${aoVivo.estado}"><span class="ponto"></span><b>Ao vivo</b><span>${
+    aoVivo.estado === 'conectando' ? 'conectando…' : aoVivo.estado === 'falando' ? 'o Pipoca está falando' : 'pode falar'}</span><button class="chip" id="iaEncerra">Encerrar</button></div>` : '';
+  el.innerHTML = `<div class="iaTopo">${ICO_IA}<span>Conversa com o Pipoca</span><button class="chip" id="iaNova">Nova conversa</button></div>` + vivo +
+    iaChat.map((t, i) => (t.pergunta ? `<div class="bolha eu">${t.vivo ? '🎙 ' : ''}${esc(t.pergunta)}</div>` : '') + (
+      t.vivo && !t.texto && !t.itens.length ? ''
+      : t.texto != null
         ? `<div class="bolha pipoca">${ICO_IA}<span class="txt">${esc(t.texto)}</span></div>` + (t.itens.length
           ? `<div class="grade iagrade">${t.itens.map((s, n) => `<button class="pc" data-ia="${i}:${n}"><span class="th">${capaHTML(s.x, 'w185')}</span><b>${esc(s.x.titulo)}</b><small>${esc(s.motivo || [s.x.ano, tipo(s.x)].filter(Boolean).join(' · '))}</small></button>`).join('')}</div>` : '')
         : t.erro ? `<div class="bolha pipoca erro">${esc(t.erro)}</div>`
@@ -1310,17 +1327,262 @@ function desenhaIA() {
   return true;
 }
 $('resIA').addEventListener('click', e => {
-  if (e.target.closest('#iaNova')) { iaLimpa(); desenhaBusca(); $('qBusca').focus(); return; }
+  if (e.target.closest('#iaEncerra')) { encerraAoVivo(); return; }
+  if (e.target.closest('#iaNova')) { encerraAoVivo(); iaLimpa(); desenhaBusca(); $('qBusca').focus(); return; }
   const b = e.target.closest('[data-ia]'); if (!b) return;
   const [i, n] = b.dataset.ia.split(':').map(Number);
   const s = iaChat[i]?.itens[n]; if (s) abreFicha({ ...s.x });
 });
+$('bAoVivo').addEventListener('click', e => { e.preventDefault(); abreAoVivo(); });
 $('bPerguntar').addEventListener('click', e => { e.preventDefault(); clearTimeout(perguntarNaBusca.t); perguntarNaBusca($('qBusca').value); $('qBusca').blur(); });
 $('perguntarTopo').addEventListener('click', () => {
   vaiPara('buscar');
   const q = $('qBusca');
   setTimeout(() => { q.focus(); }, 60);
 });
+
+// ---------- Ao vivo: conversa por voz em tempo real com o assistente (Gemini Live API).
+// O microfone vai em áudio de 16 kHz pelo WebSocket; a voz do Pipoca volta em 24 kHz e toca aqui.
+// O que cada um fala vira texto na conversa, e os títulos que ele citar viram capas (pela função
+// mostrar_titulos). A memória da casa, o gosto de cada um e as ações (lista, ficha, play) continuam valendo.
+const LIVE_URL = 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent';
+let aoVivo = null, liveModelos = null;
+async function modelosLive() {
+  if (liveModelos) return liveModelos;
+  let nomes = [];
+  try {
+    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000', { headers: { 'x-goog-api-key': IA_CHAVE } });
+    if (r.ok) nomes = ((await r.json()).models || []).filter(m => (m.supportedGenerationMethods || []).includes('bidiGenerateContent'))
+      .map(m => String(m.name).replace(/^models\//, ''));
+  } catch (e) {}
+  const versao = n => Number((/^gemini-(\d+(?:\.\d+)?)/.exec(n) || [])[1]) || 0;
+  // Os de voz ao vivo, os mais novos primeiro (estáveis antes dos "preview").
+  const vivos = nomes.filter(n => /live|native-audio/.test(n))
+    .sort((a, b) => versao(b) - versao(a) || (/preview/.test(a) ? 1 : 0) - (/preview/.test(b) ? 1 : 0));
+  const lista = [...new Set([...vivos, 'gemini-3.8-live', 'gemini-3.1-flash-live-preview', 'gemini-2.5-flash-native-audio-preview-12-2025'])];
+  if (nomes.length) liveModelos = lista;
+  return lista;
+}
+
+const LIVE_FUNCOES = [{
+  name: 'mostrar_titulos',
+  description: 'Mostra na tela as capas dos filmes e séries que você citou, recomendou ou que pediram em lista. Chame sempre que falar de títulos específicos ou quando pedirem a lista ou as capas.',
+  parameters: { type: 'OBJECT', properties: { titulos: { type: 'ARRAY', items: { type: 'OBJECT', properties: {
+    titulo: { type: 'STRING', description: 'título original' }, ano: { type: 'INTEGER' }, tipo: { type: 'STRING', enum: ['filme', 'serie'] },
+    motivo: { type: 'STRING', description: 'por que está na lista, em até 12 palavras' } }, required: ['titulo'] } } }, required: ['titulos'] }
+}, {
+  name: 'anotar_na_memoria',
+  description: 'Guarda (ou apaga) anotações sobre a casa que valem para as próximas vezes: que amaram um filme e querem mais daquele tipo ou diretor, que alguém não curte violência... Para esquecer, use o texto exato da anotação.',
+  parameters: { type: 'OBJECT', properties: { lembrar: { type: 'ARRAY', items: { type: 'STRING' } }, esquecer: { type: 'ARRAY', items: { type: 'STRING' } } } }
+}, {
+  name: 'agir',
+  description: 'Faz algo no Pipoca, só quando pedirem: "quero" põe o título no Quero ver de alguém (sem "quem", de quem está escolhendo); "abrir" abre a ficha; "tocar" dá play; "continuar" continua o número da lista "Vendo agora".',
+  parameters: { type: 'OBJECT', properties: { acao: { type: 'STRING', enum: ['quero', 'abrir', 'tocar', 'continuar'] },
+    titulo: { type: 'STRING' }, ano: { type: 'INTEGER' }, tipo: { type: 'STRING', enum: ['filme', 'serie'] },
+    quem: { type: 'ARRAY', items: { type: 'STRING' } }, vendo: { type: 'INTEGER' } }, required: ['acao'] }
+}];
+
+function liveSistema(contexto) {
+  return `Você é o Pipoca, o assistente de filmes e séries de uma casa (eles falam português do Brasil e moram no Reino Unido). ` +
+    `Esta é uma conversa por voz, ao vivo: fale sempre em português do Brasil, de um jeito natural, simpático e direto, como um ` +
+    `amigo que entende muito de cinema. Respostas faladas curtas, a não ser que peçam detalhes; não leia listas longas em voz alta: ` +
+    `diga alguns e mostre o resto na tela. Sempre que citar, recomendar ou listar títulos, chame mostrar_titulos com eles (pode ` +
+    `ser muitos, até 60), para as capas aparecerem. Para listas objetivas (os mais aclamados, os 100% no Rotten Tomatoes), siga ` +
+    `o pedido ao pé da letra; para sugestões do que ver agora, use o gosto de quem vai assistir e evite o que alguém já viu ou não ` +
+    `quer. Só títulos que existem de verdade. Para coisas recentes (lançamentos, notas, prêmios), pesquise no Google; hoje é ${hojeISO()}. ` +
+    `Quando contarem algo que vale para as próximas vezes, chame anotar_na_memoria. Só chame agir quando pedirem para pôr na ` +
+    `lista, abrir, dar play ou continuar algo. "Esse filme", sem nome, é o último que viram pelo Pipoca.\n\n${contexto}`;
+}
+
+function liveB64(bytes) {
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+// Float32 do microfone (na taxa do aparelho) → PCM 16 bits, 16 kHz, little-endian.
+function livePcm16(float32, deTaxa) {
+  const passo = deTaxa / 16000, n = Math.floor(float32.length / passo), out = new Int16Array(n);
+  for (let i = 0; i < n; i++) {
+    const v = Math.max(-1, Math.min(1, float32[Math.floor(i * passo)]));
+    out[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
+  }
+  return new Uint8Array(out.buffer);
+}
+
+async function abreAoVivo() {
+  if (aoVivo) return encerraAoVivo();
+  if (!IA_CHAVE) { toast(DEMO ? 'O assistente não funciona no modo demonstração.' : 'Para conversar, coloque a chave do Gemini em Perfis.'); return; }
+  if (!navigator.mediaDevices?.getUserMedia || !window.WebSocket || !(window.AudioContext || window.webkitAudioContext)) {
+    toast('Este navegador não deixa usar o microfone aqui. No iPhone, abra o Pipoca no Safari.'); return;
+  }
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  const sessao = { estado: 'conectando', troca: null, fila: [], tocando: new Set(), proximo: 0, ws: null };
+  aoVivo = sessao;
+  if (!iaChat.length || iaChat[iaChat.length - 1].texto != null) iaChat.push(sessao.troca = { pergunta: '', texto: '', itens: [], vivo: true });
+  else sessao.troca = iaChat[iaChat.length - 1];
+  desenhaBusca();
+  try {
+    sessao.mic = await navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+  } catch (e) {
+    aoVivo = null; iaChat = iaChat.filter(t => !(t.vivo && !t.pergunta && !t.texto)); desenhaBusca();
+    toast('Não consegui usar o microfone. Confira a permissão do navegador.'); return;
+  }
+  sessao.saida = new Ctx();
+  sessao.entrada = new Ctx();
+  const { contexto, vendoAgora } = contextoIA();
+  sessao.vendoAgora = vendoAgora;
+  const setup = modelo => ({ setup: {
+    model: 'models/' + modelo,
+    generationConfig: { responseModalities: ['AUDIO'] },
+    systemInstruction: { parts: [{ text: liveSistema(contexto) }] },
+    tools: [{ functionDeclarations: LIVE_FUNCOES }, { googleSearch: {} }],
+    inputAudioTranscription: {}, outputAudioTranscription: {}
+  } });
+  // Tenta os modelos ao vivo do mais novo para o mais velho, até um aceitar.
+  for (const modelo of await modelosLive()) {
+    if (aoVivo !== sessao) return;
+    const ok = await new Promise(resolve => {
+      let ws;
+      try { ws = new WebSocket(LIVE_URL + '?key=' + encodeURIComponent(IA_CHAVE)); } catch (e) { resolve(false); return; }
+      ws.binaryType = 'arraybuffer';
+      const tempo = setTimeout(() => { try { ws.close(); } catch (e) {} resolve(false); }, 12000);
+      ws.onopen = () => ws.send(JSON.stringify(setup(modelo)));
+      ws.onmessage = ev => {
+        const msg = liveLe(ev.data);
+        if (msg?.setupComplete) { clearTimeout(tempo); sessao.ws = ws; ws.onmessage = e2 => liveMensagem(sessao, liveLe(e2.data)); ws.onclose = () => { if (aoVivo === sessao) encerraAoVivo('caiu'); }; resolve(true); }
+      };
+      ws.onerror = () => {};
+      ws.onclose = () => { clearTimeout(tempo); resolve(false); };
+    });
+    if (ok) break;
+  }
+  if (aoVivo !== sessao) return;
+  if (!sessao.ws) { encerraAoVivo('falhou'); return; }
+  sessao.estado = 'ouvindo';
+  liveMicrofone(sessao);
+  // A sessão ao vivo tem tempo limitado: encerra sozinha depois de 10 minutos.
+  sessao.limite = setTimeout(() => { if (aoVivo === sessao) encerraAoVivo('tempo'); }, 10 * 60000);
+  desenhaBusca();
+}
+function liveLe(dados) {
+  try { return JSON.parse(typeof dados === 'string' ? dados : new TextDecoder().decode(dados)); } catch (e) { return null; }
+}
+function liveMicrofone(sessao) {
+  const ctx = sessao.entrada, fonte = ctx.createMediaStreamSource(sessao.mic);
+  const envia = float32 => {
+    if (aoVivo !== sessao || sessao.ws?.readyState !== 1) return;
+    sessao.ws.send(JSON.stringify({ realtimeInput: { audio: { data: liveB64(livePcm16(float32, ctx.sampleRate)), mimeType: 'audio/pcm;rate=16000' } } }));
+  };
+  // ScriptProcessor funciona em todo lugar (Safari incluído); ~85 ms por pedaço.
+  const proc = ctx.createScriptProcessor(4096, 1, 1);
+  proc.onaudioprocess = e => envia(new Float32Array(e.inputBuffer.getChannelData(0)));
+  const mudo = ctx.createGain(); mudo.gain.value = 0;
+  fonte.connect(proc); proc.connect(mudo); mudo.connect(ctx.destination);
+  sessao.proc = proc; sessao.fonte = fonte;
+  ctx.resume?.(); sessao.saida.resume?.();
+}
+// A voz do Pipoca: PCM 16 bits a 24 kHz, um pedaço atrás do outro.
+function liveToca(sessao, b64) {
+  const bin = atob(b64), n = bin.length >> 1, dados = new Float32Array(n);
+  for (let i = 0; i < n; i++) { const v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); dados[i] = (v >= 0x8000 ? v - 0x10000 : v) / 0x8000; }
+  const ctx = sessao.saida, buf = ctx.createBuffer(1, n, 24000);
+  buf.copyToChannel ? buf.copyToChannel(dados, 0) : buf.getChannelData(0).set(dados);
+  const src = ctx.createBufferSource(); src.buffer = buf; src.connect(ctx.destination);
+  const quando = Math.max(ctx.currentTime + 0.03, sessao.proximo);
+  src.start(quando); sessao.proximo = quando + buf.duration;
+  sessao.tocando.add(src); src.onended = () => sessao.tocando.delete(src);
+}
+function liveCala(sessao) {
+  for (const src of sessao.tocando) { try { src.stop(); } catch (e) {} }
+  sessao.tocando.clear(); sessao.proximo = 0;
+}
+async function liveMensagem(sessao, msg) {
+  if (!msg || aoVivo !== sessao) return;
+  const sc = msg.serverContent;
+  if (sc) {
+    // Uma troca nova começa quando a pessoa volta a falar depois de uma resposta.
+    const troca = () => {
+      if (!sessao.troca || sessao.troca.fechada) iaChat.push(sessao.troca = { pergunta: '', texto: '', itens: [], vivo: true });
+      return sessao.troca;
+    };
+    if (sc.interrupted) liveCala(sessao);
+    if (sc.inputTranscription?.text) { troca().pergunta += sc.inputTranscription.text; sessao.estado = 'ouvindo'; }
+    if (sc.outputTranscription?.text) { troca().texto += sc.outputTranscription.text; sessao.estado = 'falando'; }
+    for (const parte of sc.modelTurn?.parts || []) if (parte.inlineData?.data) liveToca(sessao, parte.inlineData.data);
+    if (sc.turnComplete && sessao.troca) {
+      sessao.troca.fechada = true; sessao.estado = 'ouvindo';
+      const t = sessao.troca;
+      if (t.pergunta || t.texto) { t.pergunta = t.pergunta.trim() || '🎙'; t.texto = t.texto.trim(); }
+    }
+    desenhaConversaViva();
+  }
+  if (msg.toolCall?.functionCalls?.length) {
+    const respostas = [];
+    for (const f of msg.toolCall.functionCalls) respostas.push({ id: f.id, name: f.name, response: await liveFuncao(sessao, f.name, f.args || {}) });
+    if (aoVivo === sessao && sessao.ws?.readyState === 1) sessao.ws.send(JSON.stringify({ toolResponse: { functionResponses: respostas } }));
+    desenhaConversaViva();
+  }
+  if (msg.goAway) encerraAoVivo('tempo');
+}
+async function liveFuncao(sessao, nomeF, args) {
+  try {
+    if (nomeF === 'mostrar_titulos') {
+      const pedidos = (Array.isArray(args.titulos) ? args.titulos : []).slice(0, 60), achados = [];
+      for (let i = 0; i < pedidos.length; i += 8) achados.push(...await Promise.all(pedidos.slice(i, i + 8).map(it => iaAcharNoTMDB(it).catch(() => null))));
+      const t = sessao.troca && !sessao.troca.fechada ? sessao.troca : (iaChat.push(sessao.troca = { pergunta: '', texto: '', itens: [], vivo: true }), sessao.troca);
+      const ja = new Set(t.itens.map(s => chave(s.x)));
+      for (const s of achados) if (s && !ja.has(chave(s.x))) { ja.add(chave(s.x)); t.itens.push(s); }
+      return { mostrados: achados.filter(Boolean).length };
+    }
+    if (nomeF === 'anotar_na_memoria') {
+      await iaMudarMemoria(Array.isArray(args.lembrar) ? args.lembrar : [], Array.isArray(args.esquecer) ? args.esquecer : []);
+      return { ok: true };
+    }
+    if (nomeF === 'agir') {
+      if (args.acao === 'continuar') {
+        const c = sessao.vendoAgora?.[args.vendo];
+        if (!c?.link) return { ok: false, motivo: 'não achei na lista Vendo agora' };
+        setTimeout(() => { encerraAoVivo(); location.href = c.link; }, 1500);
+        return { ok: true };
+      }
+      const s = await iaAcharNoTMDB({ titulo: args.titulo, ano: args.ano, tipo: args.tipo });
+      if (!s) return { ok: false, motivo: 'não achei esse título' };
+      if (args.acao === 'quero') {
+        const nomes = Array.isArray(args.quem) ? args.quem.map(n => String(n).toLowerCase()) : [];
+        const ids = nomes.length ? perfis.filter(p => nomes.some(n => n.split(' ')[0] === p.nome.toLowerCase().split(' ')[0])).map(p => p.id) : grupo();
+        iaExecutar([{ tipo: 'quero', x: s.x, ids }]);
+        return { ok: true, quem: ids.map(nome) };
+      }
+      setTimeout(() => { encerraAoVivo(); iaExecutar([{ tipo: args.acao, x: s.x }]); }, 1500);
+      return { ok: true };
+    }
+  } catch (e) { return { ok: false }; }
+  return { ok: false, motivo: 'função desconhecida' };
+}
+function encerraAoVivo(motivo) {
+  const sessao = aoVivo; if (!sessao) return;
+  aoVivo = null;
+  clearTimeout(sessao.limite);
+  try { sessao.ws?.close(); } catch (e) {}
+  try { sessao.proc?.disconnect(); sessao.fonte?.disconnect(); } catch (e) {}
+  sessao.mic?.getTracks().forEach(t => t.stop());
+  liveCala(sessao);
+  try { sessao.entrada?.close(); sessao.saida?.close(); } catch (e) {}
+  // As trocas faladas ficam na conversa como texto (as vazias saem).
+  for (const t of iaChat) if (t.vivo) { t.fechada = true; t.pergunta = (t.pergunta || '').trim() || '🎙'; t.texto = (t.texto || '').trim(); }
+  iaChat = iaChat.filter(t => !(t.vivo && t.pergunta === '🎙' && !t.texto && !t.itens.length));
+  if (motivo === 'falhou') toast('Não consegui abrir a conversa ao vivo agora. Tente de novo daqui a pouco.');
+  else if (motivo === 'caiu') toast('A conversa ao vivo caiu. Toque no microfone para voltar.');
+  else if (motivo === 'tempo') toast('A conversa ao vivo terminou (tempo máximo). Toque no microfone para continuar.');
+  desenhaBusca();
+}
+// Redesenha só a conversa (sem mexer na busca), várias vezes por segundo enquanto fala.
+let liveDesenho = 0;
+function desenhaConversaViva() {
+  if (liveDesenho) return;
+  liveDesenho = requestAnimationFrame(() => { liveDesenho = 0; desenhaIA(); });
+}
+document.addEventListener('visibilitychange', () => { if (document.hidden && aoVivo) encerraAoVivo(); });
 
 // A fileira do topo do "Para você": o que o assistente acha, com a memória da casa.
 let iaFileira = LS.get('pipoca.ia.fileira', null), iaFileiraPromessa = null;
@@ -2302,7 +2564,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612291320';
+const VERSAO = '202612291325';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;
