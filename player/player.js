@@ -395,8 +395,120 @@ function mostrarPlayer() {
   $('bProximo').hidden = !serie;
   atualizarBotoes();
   mexeu();
+  desenharSelos();
   if (!legendas.length) carregarLegendas();
 }
+
+// ---------- Os selinhos do formato (4K, Dolby Vision, HDR, Atmos, 5.1)
+// Aceso, na cor do tema: o arquivo tem e este aparelho está mostrando (ou tocando). Cinza: o
+// arquivo tem, mas aqui não chega (tela sem HDR, Dolby Vision que o navegador não lê, som
+// convertido para estéreo).
+const combina = (q) => {
+  try {
+    return matchMedia(q).matches;
+  } catch (_) {
+    return false;
+  }
+};
+const telaHDR = () => combina('(dynamic-range: high)') || combina('(video-dynamic-range: high)');
+function aceita(tipo) {
+  try {
+    const MS = globalThis.MediaSource || globalThis.ManagedMediaSource;
+    return Boolean(MS?.isTypeSupported?.(tipo)) || Boolean(video.canPlayType(tipo));
+  } catch (_) {
+    return false;
+  }
+}
+const tocaDV = () => aceita('video/mp4; codecs="dvh1.08.06"') || aceita('video/mp4; codecs="dvh1.05.06"');
+const CODEC_MP4 = { aac: 'mp4a.40.2', eac3: 'ec-3', ac3: 'ac-3', dts: 'dtsc', truehd: 'mlpa', opus: 'opus', flac: 'flac', mp3: 'mp4a.6B' };
+const tocaAudio = (c) => c === 'aac' || (CODEC_MP4[c] ? aceita(`audio/mp4; codecs="${CODEC_MP4[c]}"`) : false);
+
+function audioDoTexto(t) {
+  if (/truehd/.test(t)) return 'truehd';
+  if (/\bdts\b|dts[-. :]?(hd|x)/.test(t)) return 'dts';
+  if (/\bddp|\bdd\+|e-?ac-?3|dolby digital plus/.test(t)) return 'eac3';
+  if (/\bdd[257 .]|\bdd\b|\bac-?3\b|dolby digital/.test(t)) return 'ac3';
+  if (/\baac\b/.test(t)) return 'aac';
+  if (/\bopus\b/.test(t)) return 'opus';
+  if (/\bflac\b/.test(t)) return 'flac';
+  return '';
+}
+function rotuloAudio(c, t) {
+  if (c === 'truehd') return 'Dolby TrueHD';
+  if (c === 'dts') return /dts[-. :]?x\b/.test(t) ? 'DTS:X' : /dts[-. ]?hd/.test(t) ? 'DTS-HD MA' : 'DTS';
+  return { eac3: 'Dolby Digital+', ac3: 'Dolby Digital', aac: 'AAC', opus: 'Opus', flac: 'FLAC', mp3: 'MP3' }[c] || c.toUpperCase();
+}
+
+/** [texto, aceso] de cada selinho da fonte que está tocando. */
+async function calcularSelos() {
+  const f = fontes[atual] || {};
+  const t = textoDa(f).toLowerCase();
+  const s = sessao && !sessao.closed ? sessao : null;
+  const selos = [];
+  const w = video.videoWidth;
+  const h = video.videoHeight;
+  let res = '';
+  if (w && h) res = w >= 3800 || h >= 2100 ? '4K' : w >= 2500 || h >= 1400 ? '1440p' : w >= 1900 || h >= 1000 ? '1080p' : w >= 1260 || h >= 700 ? '720p' : `${h}p`;
+  else {
+    const m = /(2160p|1440p|1080p|720p|480p)/.exec(t)?.[1] || (/\b4k\b|\buhd\b/.test(t) ? '2160p' : '');
+    res = m === '2160p' ? '4K' : m;
+  }
+  if (res) selos.push([res, true]);
+
+  const codecV = String(s?.p?.videoCodecString || '');
+  let transf = '';
+  try {
+    const cs = s?.p?.videoTrack?.getColorSpace ? await s.p.videoTrack.getColorSpace() : null;
+    transf = String(cs?.transfer || '');
+  } catch (_) {}
+  const temDV = /^(dvh|dvhe|dva|dav1)/i.test(codecV) || /\bdv\b|dolby ?vision|\bdovi\b/.test(t);
+  const temHDR10p = /hdr10\+|hdr10 ?plus|\bhdr10p\b/.test(t);
+  const temHLG = transf === 'hlg' || /\bhlg\b/.test(t);
+  const temHDR = transf === 'pq' || temHDR10p || /\bhdr(10)?\b/.test(t);
+  const naTela = telaHDR();
+  if (temDV) {
+    // Pela conversão o vídeo vai como HEVC comum: o Dolby Vision só chega se o codec dele vier junto.
+    const dv = naTela && tocaDV() && (!s || /^dv/i.test(codecV));
+    selos.push(['Dolby Vision', dv]);
+    if (!dv && temHDR) selos.push([temHDR10p ? 'HDR10+' : 'HDR10', naTela]);
+  } else if (temHDR) selos.push([temHDR10p ? 'HDR10+' : 'HDR10', naTela]);
+  else if (temHLG) selos.push(['HLG', naTela]);
+
+  const faixa = s?.tracks?.[s.currentIndex ?? s.selectedIndex];
+  const codecA = String(faixa?.codec || audioDoTexto(t));
+  const nativo = faixa ? faixa.mode === 'copy' : codecA ? tocaAudio(codecA) : true;
+  if (/atmos/.test(t) || /atmos/i.test(faixa?.name || '')) selos.push(['Dolby Atmos', nativo && codecA === 'eac3']);
+  else if (codecA) selos.push([rotuloAudio(codecA, t), nativo]);
+  const canais = faixa?.channelCount || (/(^|[^0-9.])7[ .]1(?![0-9])/.test(t) ? 8 : /(^|[^0-9.])5[ .]1(?![0-9])/.test(t) ? 6 : /(^|[^0-9.])2[ .]0(?![0-9])|stereo|estéreo/.test(t) ? 2 : 0);
+  if (canais >= 7) selos.push(['7.1', nativo]);
+  else if (canais >= 6) selos.push(['5.1', nativo]);
+  else if (canais === 2) selos.push(['Estéreo', true]);
+  return selos;
+}
+
+async function desenharSelos() {
+  const el = $('selos');
+  if (!el) return;
+  const meu = pedido;
+  let selos = [];
+  try {
+    selos = await calcularSelos();
+  } catch (e) {
+    console.warn('[Pipoca Player] selos:', e?.message || e);
+  }
+  if (meu !== pedido) return;
+  el.textContent = '';
+  for (const [texto, aceso] of selos) {
+    const sp = document.createElement('span');
+    sp.className = 'selo' + (aceso ? ' aceso' : '');
+    sp.textContent = texto;
+    sp.title = aceso ? 'Funcionando neste aparelho' : 'O arquivo tem, mas este aparelho não mostra';
+    el.appendChild(sp);
+  }
+}
+video.addEventListener('resize', () => {
+  if (comecou) desenharSelos();
+});
 
 let escondeTimer = 0;
 function mexeu() {
@@ -786,6 +898,7 @@ function painelAudio(box) {
           const tocando = !video.paused;
           sessao.selectAudio(f.index).then(() => {
             if (tocando) video.play().catch(() => {});
+            desenharSelos();
           });
           aviso('Trocando o áudio…');
           fecharPainel();
@@ -1071,14 +1184,22 @@ async function carregarLegendas() {
       // Sem add-on de legendas na conta: o OpenSubtitles público do Stremio.
       lista = await buscarLegendas([{ url: 'https://opensubtitles-v3.strem.io/manifest.json', nome: 'OpenSubtitles' }], { tipo, videoId, fonte: fontes[atual] });
     }
-    legendas = ordenarLegendas(lista);
+    // As legendas que vêm com as outras versões do mesmo filme também valem para esta (o tempo
+    // costuma bater; se não bater, dá para acertar o atraso).
+    const vistas = new Set(lista.map((x) => x.url));
+    const deOutras = fontes
+      .filter((f, i) => i !== atual && Array.isArray(f?.subtitles))
+      .flatMap((f) => f.subtitles.map((x) => ({ ...x, _addon: 'outra versão' })))
+      .filter((x) => x?.url && !vistas.has(x.url) && vistas.add(x.url));
+    legendas = ordenarLegendas([...lista, ...deOutras]);
     if (painelAberto === 'legendas' && !$('painel').hidden) {
       $('painel').textContent = '';
       painelLegendas($('painel'));
     }
-    if (!legendaAtual && prefs.legenda !== 'off') {
-      // A última escolhida à mão, depois os idiomas da aparência (pt-BR e pt valem um pelo outro).
-      const base = [prefs.legenda !== 'auto' ? prefs.legenda : null, estilo.idioma, estilo.idioma2];
+    if (!legendaAtual) {
+      // Sempre português (de qualquer versão) primeiro; inglês só quando não houver nenhuma em
+      // português. Depois, a última escolhida à mão e os idiomas da aparência.
+      const base = ['pob', 'eng', prefs.legenda !== 'auto' ? prefs.legenda : null, estilo.idioma, estilo.idioma2];
       const quer = [...new Set(base.flatMap((k) => (k === 'pob' ? ['pob', 'por'] : k === 'por' ? ['por', 'pob'] : [k])))].filter((k) => k && k !== 'off');
       for (const k of quer) {
         const achada = legendas.filter((s) => idioma(s.lang) === k);
