@@ -6,7 +6,7 @@
 <title>Pipoca</title>
 <meta name="description" content="Sugestões de filmes, séries, animações, animes e documentários para a casa: arraste para a direita o que quer ver, para a esquerda o que já viu.">
 <meta name="theme-color" content="#17080d">
-<script src="tema.js?v=202612292227"></script>
+<script src="tema.js?v=202612300040"></script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -115,6 +115,7 @@ h1,h2,h3{margin:0;font-weight:400;line-height:1.05}
   <h1 class="logo">Pipoca<b>.</b></h1>
   <button class="perguntar topo" id="perguntarTopo" aria-label="Buscar ou perguntar ao Pipoca" title="Buscar ou perguntar"><svg class="icoia" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10 2.5l1.9 5.6 5.6 1.9-5.6 1.9L10 17.5l-1.9-5.6L2.5 10l5.6-1.9z"/><path d="M18.5 13.5l1 2.9 2.9 1-2.9 1-1 2.9-1-2.9-2.9-1 2.9-1z"/></svg></button>
   <button class="telacheia" id="telaCheia" hidden aria-label="Abrir o Pipoca em tela cheia"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>Tela cheia</button>
+  <button class="tvchip" id="tvAgora" hidden aria-label="O filme que está passando na TV"></button>
   <button class="quem" id="quem" aria-label="Trocar quem está escolhendo"><span class="av" id="quemAv"></span><span id="quemNome"></span></button>
 </header>
 <p class="demo" id="avisoDemo" hidden>Modo demonstração: títulos de exemplo, salvos só neste aparelho.</p>
@@ -413,6 +414,17 @@ button.cartaNoite img{pointer-events:none;-webkit-user-drag:none}
 .pilulaNoite{position:fixed;right:max(14px,env(safe-area-inset-right,0px));top:calc(66px + env(safe-area-inset-top,0px));z-index:15;padding:6px 12px;border-radius:99px;background:color-mix(in srgb,var(--quero) 85%,transparent);color:var(--sobre,#fff);font-weight:700;font-size:13px;box-shadow:0 4px 14px rgba(0,0,0,.35)}
 .ganhou{display:flex;gap:12px;align-items:center;text-align:left;margin:6px 0 12px;padding:10px;border-radius:14px;background:var(--bg)}
 .ganhou .th{width:64px;height:96px}
+.tvchip{display:inline-flex;align-items:center;gap:6px;margin-left:auto;margin-right:8px;min-height:40px;padding:0 12px;border-radius:99px;background:var(--quero);color:var(--sobre,#fff);font-weight:800;font-size:14px;position:relative;flex:none}
+.tvchip svg{width:18px;height:18px}
+.tvchip .tvvivo{width:7px;height:7px;border-radius:50%;background:currentColor;animation:tvvivo 1.4s ease-in-out infinite}
+@keyframes tvvivo{50%{opacity:.25}}
+[data-controle-tv] h4{margin:16px 0 6px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
+[data-controle-tv] .tvi{width:32px;height:32px;border-radius:50%;background:var(--quero);color:var(--sobre,#fff);display:inline-flex;align-items:center;justify-content:center}
+[data-controle-tv] .tvi svg{width:18px;height:18px}
+[data-controle-tv] .tvb{display:grid;grid-template-columns:1fr 1.6fr 1fr;gap:8px;margin-top:14px}
+[data-controle-tv] .tvb button{min-height:48px;border-radius:14px;border:1px solid var(--line);color:var(--ink);font-weight:800;font-size:16px}
+[data-controle-tv] .tvb .tvpl{background:var(--quero);color:var(--sobre,#fff);border-color:transparent}
+[data-controle-tv] .chip[aria-pressed=true]{border-color:var(--quero);color:var(--ink);box-shadow:0 0 0 1px var(--quero)}
 .toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom,0px));translate:-50% 0;max-width:calc(100% - 32px);padding:12px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font-weight:600;z-index:20;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 </style>
 <div class="fundo" id="fundo" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
@@ -421,7 +433,7 @@ button.cartaNoite img{pointer-events:none;-webkit-user-drag:none}
 <script src="config.js"></script>
 <script src="vendor/supabase.js"></script>
 <script src="vendor/qrcode.js" defer></script>
-<script src="app.js?v=202612292227"></script>
+<script src="app.js?v=202612300040"></script>
 <style>
 /* Tela grande e deitada (Tesla, computador, TV): o Pipoca ocupa a tela toda, como na Apple TV.
    As seções vão para uma coluna à esquerda e tudo cresce. */
