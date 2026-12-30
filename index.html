@@ -6,7 +6,7 @@
 <title>Pipoca</title>
 <meta name="description" content="Sugestões de filmes, séries, animações, animes e documentários para a casa: arraste para a direita o que quer ver, para a esquerda o que já viu.">
 <meta name="theme-color" content="#17080d">
-<script src="tema.js?v=202612300040"></script>
+<script src="tema.js?v=202612300224"></script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -316,6 +316,7 @@ svg.mk{width:18px;height:18px}
 .tabs button[aria-pressed=true]{color:var(--ink)}
 .tabs button[aria-pressed=true] svg{color:var(--quero)}
 </style>
+<div class="tvbarra" id="tvBarra" hidden></div>
 <nav class="tabs" aria-label="Seções">
   <button id="t-descobrir" aria-pressed="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><rect x="5" y="3" width="14" height="18" rx="3"/><path d="M9 3l-5 2v14l5 2"/></svg>Descobrir</button>
   <button id="t-buscar" aria-pressed="false"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>Buscar</button>
@@ -425,6 +426,73 @@ button.cartaNoite img{pointer-events:none;-webkit-user-drag:none}
 [data-controle-tv] .tvb button{min-height:48px;border-radius:14px;border:1px solid var(--line);color:var(--ink);font-weight:800;font-size:16px}
 [data-controle-tv] .tvb .tvpl{background:var(--quero);color:var(--sobre,#fff);border-color:transparent}
 [data-controle-tv] .chip[aria-pressed=true]{border-color:var(--quero);color:var(--ink);box-shadow:0 0 0 1px var(--quero)}
+.tvchip[aria-pressed=false]{background:transparent;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--quero)}
+/* Modo TV: a barrinha do filme da TV, acima das abas, em qualquer tela */
+.tvbarra{position:fixed;left:10px;right:10px;bottom:calc(66px + env(safe-area-inset-bottom,0px));max-width:520px;margin:0 auto;z-index:8;display:flex;align-items:center;gap:8px;min-height:66px;padding:0 8px 0 10px;border-radius:18px;background:color-mix(in srgb,var(--panel) 92%,var(--quero) 8%);border:1px solid var(--line);box-shadow:0 12px 30px rgba(0,0,0,.55);overflow:hidden}
+.tvbarra[hidden]{display:none}
+.tvb-main{flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:62px;text-align:left;color:var(--ink)}
+.tvb-img{width:46px;height:46px;border-radius:10px;flex:none;background:var(--line) center/cover no-repeat}
+.tvb-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px;line-height:1.25}
+.tvb-txt b{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tvb-txt small{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--visto);font-variant-numeric:tabular-nums}
+.tvb-txt .tvvivo,.ctv .tvvivo{width:7px;height:7px;border-radius:50%;background:currentColor;animation:tvvivo 1.4s ease-in-out infinite;flex:none}
+.tvb-ia,.tvb-play{width:44px;height:44px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center}
+.tvb-ia{background:var(--line);color:var(--quero)}.tvb-ia svg{width:20px;height:20px}
+.tvb-play{background:var(--quero);color:var(--sobre,#fff)}.tvb-play svg{width:20px;height:20px}
+.tvb-prog{position:absolute;left:18px;bottom:0;height:3px;border-radius:2px;background:var(--quero);max-width:calc(100% - 36px)}
+body.modotv .view{padding-bottom:76px}
+@media (min-width:1000px) and (min-aspect-ratio:5/4){body.modotv .view{padding-bottom:0}body.modotv .view .pad{padding-bottom:96px}}
+body.modotv .toast{bottom:calc(150px + env(safe-area-inset-bottom,0px))}
+/* O controle da TV */
+.sheet.ctvsheet{background:var(--bg);max-height:96%}
+.ctv{display:flex;flex-direction:column;gap:14px;padding:14px 18px 6px;text-align:left}
+.ctv-topo{display:flex;align-items:center;gap:12px}
+.ctv-x{width:44px;height:44px;border-radius:50%;background:var(--panel);color:var(--ink);display:flex;align-items:center;justify-content:center;flex:none}.ctv-x svg{width:20px;height:20px}
+.ctv-onde{flex:1;display:flex;flex-direction:column;line-height:1.25}.ctv-onde small{font-size:13px;font-weight:600;color:var(--mut)}.ctv-onde b{font-size:15px}
+.ctv-sair{min-height:40px;padding:0 14px;border-radius:99px;border:1px solid var(--line);color:var(--mut);font-weight:700;font-size:13px}
+.ctv-capa{position:relative;height:178px;border-radius:20px;overflow:hidden;background:var(--panel) center/cover no-repeat;flex:none}
+.ctv-capa::after{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(0,0,0,0) 30%,rgba(10,3,6,.9))}
+.ctv-capatxt{position:absolute;left:16px;right:16px;bottom:14px;z-index:1;display:flex;flex-direction:column;gap:6px}
+.ctv-tit{font-family:var(--disp);font-weight:400;font-size:30px;line-height:1.02;letter-spacing:.3px;color:#fff}
+.ctv-ep{font-weight:800;font-size:14px;color:#fff}
+.ctv-selos{display:flex;flex-wrap:wrap;gap:6px}
+.ctv-selo{padding:3px 9px;border-radius:99px;background:#fbeff2;color:#17080d;font-size:12px;font-weight:800}
+.ctv-selo.apagado{background:rgba(10,3,6,.7);color:#c9a9b4;box-shadow:inset 0 0 0 1px #3b1b29;font-weight:700}
+.ctv-tempo{display:flex;flex-direction:column;gap:6px}
+.ctv-barra{height:6px;border-radius:3px;background:var(--line);overflow:hidden}.ctv-barra i{display:block;height:6px;background:var(--quero)}
+.ctv-horas{display:flex;justify-content:space-between;font-size:13px;font-weight:600;color:var(--mut);font-variant-numeric:tabular-nums}
+.ctv-botoes{display:flex;align-items:center;justify-content:center;gap:28px}
+.ctv-10{width:60px;height:60px;border-radius:50%;background:var(--panel);color:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center}
+.ctv-10 svg{width:24px;height:24px}.ctv-10 small{font-size:11px;font-weight:800;margin-top:-2px}
+.ctv-play{width:84px;height:84px;border-radius:50%;background:var(--quero);color:var(--sobre,#fff);display:flex;align-items:center;justify-content:center;box-shadow:0 10px 30px color-mix(in srgb,var(--quero) 35%,transparent)}.ctv-play svg{width:34px;height:34px}
+.ctv h4{margin:4px 0 -6px;font-size:13px;letter-spacing:.06em;text-transform:uppercase;color:var(--mut)}
+.ctv-ops{display:flex;flex-wrap:wrap;gap:8px}
+.ctv-op{min-height:40px;padding:0 13px;border-radius:99px;border:1px solid var(--line);color:var(--mut);font-weight:700;font-size:14px}
+.ctv-op small{display:block;font-size:11px;font-weight:700;line-height:1.1;opacity:.75}
+.ctv-op[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--bg)}
+.ctv-ops.seg{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:4px;padding:4px;border-radius:14px;background:var(--panel)}
+.ctv-ops.seg .ctv-op{border:0;border-radius:11px;min-height:44px;font-size:15px;line-height:1.15;padding:4px 8px}
+.ctv-todas{display:flex;flex-wrap:wrap;gap:6px;margin-top:-4px}.ctv-todas .ctv-op{min-height:36px;font-size:13px;font-weight:600}
+.ctv-jeitos{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.ctv-jeito{height:72px;border-radius:14px;background:var(--panel);border:2px solid var(--panel);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px}
+.ctv-jeito[aria-pressed=true]{border-color:var(--quero)}
+.ctv-jeito span{font-size:20px;font-weight:800;color:#fbeff2}.ctv-jeito small{font-size:12px;font-weight:700;color:var(--mut)}
+.ctv-perg{display:flex;align-items:center;gap:12px;min-height:56px;margin-top:4px;padding:0 8px 0 18px;border-radius:28px;background:var(--panel);border:1px solid var(--line);color:var(--mut);font-size:15px;font-weight:600;text-align:left}
+.ctv-perg>svg{width:20px;height:20px;color:var(--quero);flex:none}.ctv-perg span{flex:1}
+.ctv-perg i{width:40px;height:40px;border-radius:50%;background:var(--quero);color:var(--sobre,#fff);display:flex;align-items:center;justify-content:center}.ctv-perg i svg{width:18px;height:18px}
+/* A conversa no modo TV: o filme preso no topo, os atalhos e as confirmações */
+.iaTV{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:0 8px 0 10px;min-height:64px;border-radius:18px;background:var(--panel);border:1px solid var(--line);overflow:hidden}
+.iaTV-abre{flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:62px;text-align:left;color:var(--ink)}
+.iaTV-onde{color:var(--visto)!important;font-size:12px!important;letter-spacing:.04em}.iaTV-onde svg{width:14px;height:14px}
+.sugs{display:flex;gap:8px;overflow-x:auto;margin:0 0 12px;scrollbar-width:none}.sugs::-webkit-scrollbar{display:none}
+.sugs .chip{flex:none;color:var(--ink)}
+.iaQuem{display:flex;flex-direction:column;line-height:1.25;flex:1 1 150px;min-width:0}
+.iaTopo{flex-wrap:wrap}
+.iaQuem small{display:flex;align-items:center;gap:4px;font-size:12px;font-weight:600;color:var(--mut)}.iaQuem small svg{width:12px;height:12px}
+.feitos{display:flex;flex-direction:column;gap:6px;width:fit-content;max-width:88%;margin:-2px 0 10px;padding:10px 14px;border-radius:16px;background:var(--panel)}
+.feitos small{font-size:12px;font-weight:700;color:var(--mut);letter-spacing:.04em;text-transform:uppercase}
+.feitos span{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:700;color:var(--visto)}.feitos span svg{width:16px;height:16px;flex:none}
+@media (min-width:1000px) and (min-aspect-ratio:5/4){.tvbarra{left:auto;right:20px;bottom:20px;width:440px}}
 .toast{position:fixed;left:50%;bottom:calc(90px + env(safe-area-inset-bottom,0px));translate:-50% 0;max-width:calc(100% - 32px);padding:12px 16px;border-radius:12px;background:var(--ink);color:var(--bg);font-weight:600;z-index:20;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 </style>
 <div class="fundo" id="fundo" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
@@ -433,7 +501,7 @@ button.cartaNoite img{pointer-events:none;-webkit-user-drag:none}
 <script src="config.js"></script>
 <script src="vendor/supabase.js"></script>
 <script src="vendor/qrcode.js" defer></script>
-<script src="app.js?v=202612300040"></script>
+<script src="app.js?v=202612300224"></script>
 <style>
 /* Tela grande e deitada (Tesla, computador, TV): o Pipoca ocupa a tela toda, como na Apple TV.
    As seções vão para uma coluna à esquerda e tudo cresce. */
