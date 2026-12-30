@@ -94,6 +94,13 @@ function bancoSupabase() {
       }));
     },
     ouvir(cb) { sb.channel('casa').on('postgres_changes', { event: '*', schema: 'public', table: 'marcacoes' }, cb).subscribe(); },
+    // A linha direta com a TV: os comandos chegam na hora e o que está passando volta na hora.
+    canal(nome, aoReceber, aoMudar) {
+      const c = sb.channel(nome, { config: { broadcast: { self: false, ack: false } } });
+      c.on('broadcast', { event: 'agora' }, m => aoReceber('agora', m.payload))
+        .subscribe(st => aoMudar(st === 'SUBSCRIBED'));
+      return { enviar: (evento, payload) => c.send({ type: 'broadcast', event: evento, payload }), fechar: () => sb.removeChannel(c) };
+    },
     // Modo visita (tabela "visitas", do visitas.sql)
     async visitas() { return ok(await sb.from('visitas').select('*').eq('encerrada', false).gt('expira', new Date().toISOString()).order('criada', { ascending: false })); },
     async criarVisita(row) { ok(await sb.from('visitas').insert(row)); },
@@ -114,7 +121,7 @@ function bancoDemo() {
     async gravar(row) { db.marc = db.marc.filter(r => !igual(r, row.perfil, row.midia, row.tmdb_id)); db.marc.push({ ...row }); salva(); },
     async gravarVarios(rows) { for (const row of rows) { db.marc = db.marc.filter(r => !igual(r, row.perfil, row.midia, row.tmdb_id)); db.marc.push({ ...row }); } salva(); },
     async apagar(p, m, id) { db.marc = db.marc.filter(r => !igual(r, p, m, id)); salva(); },
-    async lerConfig() { return 'demo'; }, ouvir() {},
+    async lerConfig() { return 'demo'; }, ouvir() {}, canal() { return null; },
     async gravarConfig(ch, v) { if (ch.startsWith('noite')) { db.cfg = db.cfg || {}; db.cfg[ch] = v; salva(); } },
     async noiteLer() { return Object.entries(db.cfg || {}).filter(([k]) => k.startsWith('noite')).map(([chave, valor]) => ({ chave, valor })); },
     async assistidos() { return {}; },
@@ -1442,7 +1449,7 @@ const resumoTitulo = x => ({ midia: x.midia, id: x.id, titulo: x.titulo, ano: x.
 let tvFila = Promise.resolve(), tvUltimo = 0;
 function mandaPraTV(pedido, aviso = true) {
   const vez = tvFila.then(async () => {
-    const falta = tvUltimo + (['player', 'legenda'].includes(pedido.acao) ? 2400 : 3600) - Date.now();
+    const falta = tvAoVivoOk ? 0 : tvUltimo + (['player', 'legenda'].includes(pedido.acao) ? 2400 : 3600) - Date.now();
     if (falta > 0) await new Promise(r => setTimeout(r, falta));
     const ok = await mandaPraTVJa(pedido, aviso);
     tvUltimo = Date.now();
@@ -1453,7 +1460,11 @@ function mandaPraTV(pedido, aviso = true) {
 }
 async function mandaPraTVJa(pedido, aviso) {
   try {
-    await B.gravarConfig('tv:pedido', JSON.stringify({ ...pedido, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), quando: new Date().toISOString() }));
+    const completo = { ...pedido, id: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), quando: new Date().toISOString() };
+    // Na hora pelo canal ao vivo; o banco vai junto, de reserva (a TV faz um pedido uma vez só).
+    if (tvAoVivoOk) { try { tvAoVivo.enviar('pedido', completo); } catch (_) {} }
+    const banco = B.gravarConfig('tv:pedido', JSON.stringify(completo));
+    if (!tvAoVivoOk) await banco; else banco.catch(() => {});
     const hms = v => `${Math.floor(v / 3600)}:${String(Math.floor(v % 3600 / 60)).padStart(2, '0')}:${String(Math.floor(v % 60)).padStart(2, '0')}`;
     if (aviso) toast(pedido.acao === 'tocar' ? `Mandei pra TV: ${pedido.titulo?.titulo || ''}${pedido.segundos ? ' (a cena em ' + hms(pedido.segundos) + ')' : ''}.` : pedido.acao === 'abrir' ? `Abri na TV: ${pedido.titulo?.titulo || ''}.` : pedido.acao === 'legenda' ? 'Mudei a legenda da TV.' : pedido.acao === 'player' ? 'Mandei pro filme da TV.' : 'Mostrando na TV.');
     return true;
@@ -1661,6 +1672,12 @@ function rolaConversa() {
 // No modo TV, o filme da TV fica preso no topo da conversa, com atalhos do que mais se pede.
 function cartaoTVConversa() {
   const a = tvAgora; if (!modoTVAtivo()) return '';
+  if (!a.titulo) {
+    const sugs = ['O que a gente assiste hoje?', 'Continua a série na TV', 'Uma comédia na TV'];
+    return `<div class="iaTV" data-tvconv><button class="iaTV-abre" data-tvc="abre"><span class="tvb-img tvb-logo">${ICO_TV}</span>
+        <span class="tvb-txt"><small class="iaTV-onde">${ICO_TV}NA TV DA SALA</small><b>Pipoca aberto · nada tocando</b></span></button></div>
+      <div class="sugs">${sugs.map(t => `<button class="chip" data-sug="${esc(t)}">${esc(t)}</button>`).join('')}</div>`;
+  }
   const pos = posicaoTV(a), prog = a.duracao > 0 ? Math.min(100, pos / a.duracao * 100) : 0, fundo = imagemTV(a);
   const sugs = ['O que eu perdi?', 'Legenda maior', a.pausado ? 'Continua' : 'Pausa', 'Quem é esse?'];
   return `<div class="iaTV" data-tvconv><button class="iaTV-abre" data-tvc="abre"><span class="tvb-img"${fundo ? ` style="background-image:url('${esc(fundo)}')"` : ''}></span>
@@ -2608,6 +2625,7 @@ const relogioTV = v => { v = Math.max(0, Math.floor(Number(v) || 0)); const h = 
 const posicaoTV = a => Math.min(Number(a.duracao) || Infinity, (Number(a.posicao) || 0) + (a.pausado ? 0 : Math.max(0, (Date.now() - Number(a.quando)) / 1000)));
 function tvAgoraTexto() {
   const a = tvAgora; if (!a) return '';
+  if (!a.titulo) return 'O Pipoca está aberto na TV, sem nada tocando. No modo TV, o play do celular vai para a TV.';
   const ep = a.temporada && a.episodio ? ` ${sxe(a.temporada, a.episodio)}` : '';
   const faixas = (l, vazio) => l?.length ? l.map(f => `[${f.id}] ${f.nome}${f.sel ? ' (ligada)' : ''}`).join('; ') : vazio;
   return `${a.titulo}${ep}, ${a.pausado ? 'pausado' : 'tocando'} em ${hmsTV(a.posicao)} de ${hmsTV(a.duracao)}. ` +
@@ -2625,7 +2643,7 @@ function entraModoTV(sozinho) {
   modoTV = true; modoTVSaiu = ''; LS.set('pipoca.modotv.saiu', '');
   document.body.classList.add('modotv');
   desenhaTVAgora(); desenhaBusca();
-  if (sozinho) toast('A TV está tocando: o Pipoca virou o controle dela.');
+  if (sozinho) toast(tvAgora?.titulo ? 'A TV está tocando: o Pipoca virou o controle dela.' : 'O Pipoca está aberto na TV: o play daqui vai para lá.');
 }
 function saiModoTV(manual) {
   if (!modoTV) return;
@@ -2634,17 +2652,33 @@ function saiModoTV(manual) {
   document.body.classList.remove('modotv');
   desenhaTVAgora(); desenhaBusca();
 }
-async function lerTVAgora() {
-  if (DEMO || !eu) return;
-  try {
-    const v = await B.lerConfig('tv:agora');
-    const a = v ? JSON.parse(v) : null;
-    tvAgora = a && !a.fim && Date.now() - Number(a.quando) < 20000 ? a : null;
-  } catch (e) { tvAgora = null; }
+// O canal ao vivo com a TV (um segredo da casa no banco, "tv:canal").
+let tvAoVivo = null, tvAoVivoOk = false, tvAoVivoUltimo = 0;
+async function ligaAoVivoTV() {
+  if (DEMO || !eu || tvAoVivo || !B.canal) return;
+  const nome = await B.lerConfig('tv:canal').catch(() => null);
+  if (!nome || tvAoVivo) return;
+  tvAoVivo = B.canal(nome, (ev, a) => { if (ev === 'agora' && a) { tvAoVivoUltimo = Date.now(); aplicaTVAgora(a); } }, ok => { tvAoVivoOk = ok; });
+}
+// A TV conta o que está passando; com o Pipoca aberto e nada tocando, ela diz só que está ali ("aberto").
+const tvFresco = a => a && !a.fim && Date.now() - Number(a.quando) < (a.aberto && !a.titulo ? 45000 : 20000);
+function aplicaTVAgora(a) {
+  // O filme acabou ou fecharam o player: o Pipoca continua aberto na TV, sem nada tocando.
+  if (a && a.fim && Date.now() - Number(a.quando) < 20000) a = { quando: a.quando, aberto: true, titulo: '' };
+  tvAgora = tvFresco(a) ? a : null;
   if (tvAgora && !modoTV && chaveTV(tvAgora) !== modoTVSaiu) entraModoTV(true);
   else if (!tvAgora && modoTV) { saiModoTV(false); }
   if (!tvAgora && modoTVSaiu) { modoTVSaiu = ''; LS.set('pipoca.modotv.saiu', ''); }
   desenhaTVAgora();
+}
+async function lerTVAgora() {
+  if (DEMO || !eu) return;
+  ligaAoVivoTV();
+  // Com o canal recebendo, o banco não precisa ser lido a cada 5 s.
+  if (tvAoVivoOk && Date.now() - tvAoVivoUltimo < 12000) return;
+  let a = null;
+  try { const v = await B.lerConfig('tv:agora'); a = v ? JSON.parse(v) : null; } catch (e) { a = null; }
+  aplicaTVAgora(a);
 }
 const ICO_PAUSA = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="5" width="4" height="14" rx="1.2"/><rect x="14" y="5" width="4" height="14" rx="1.2"/></svg>';
 const ICO_PLAYTV = '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5.5v13l10.5-6.5z"/></svg>';
@@ -2657,11 +2691,15 @@ function desenhaTVAgora() {
   if (el) {
     el.hidden = !a;
     el.setAttribute('aria-pressed', String(modoTVAtivo()));
-    if (a) el.innerHTML = `${ICO_TV}<span>Na TV</span>${a.pausado ? '' : '<i class="tvvivo"></i>'}`;
+    if (a) el.innerHTML = `${ICO_TV}<span>Na TV</span>${a.titulo && !a.pausado ? '<i class="tvvivo"></i>' : ''}`;
   }
   if (barra) {
     barra.hidden = !modoTVAtivo();
-    if (modoTVAtivo()) {
+    if (modoTVAtivo() && !a.titulo) {
+      barra.innerHTML = `<button class="tvb-main" data-tvb="abre"><span class="tvb-img tvb-logo">${ICO_TV}</span>
+        <span class="tvb-txt"><b>Pipoca aberto na TV</b><small>Modo TV · o play daqui vai pra lá</small></span></button>
+        <button class="tvb-ia" data-tvb="ia" aria-label="Conversar com o Pipoca">${ICO_IA}</button>`;
+    } else if (modoTVAtivo()) {
       const prog = a.duracao > 0 ? Math.min(100, posicaoTV(a) / a.duracao * 100) : 0;
       const fundo = imagemTV(a);
       barra.innerHTML = `<button class="tvb-main" data-tvb="abre"><span class="tvb-img"${fundo ? ` style="background-image:url('${esc(fundo)}')"` : ''}></span>
@@ -2680,7 +2718,7 @@ function pedidoTV(player, texto) {
   mandaPraTV({ acao: 'player', player }, false).then(ok => { if (ok && texto) toast(texto); });
 }
 function pausaTV() {
-  const a = tvAgora; if (!a) return;
+  const a = tvAgora; if (!a || !a.titulo) return;
   const p = !a.pausado; a.posicao = posicaoTV(a); a.quando = Date.now(); a.pausado = p;
   pedidoTV({ acao: p ? 'pausar' : 'continuar' });
   desenhaTVAgora();
@@ -2744,6 +2782,7 @@ function abreControleTV() {
   ctvRelogio = setInterval(() => {
     const box = $('sheet')?.querySelector('[data-controle-tv]'), a = tvAgora;
     if (!box || !a) { clearInterval(ctvRelogio); return; }
+    if (!a.titulo) return;
     const pos = posicaoTV(a);
     box.querySelectorAll('[data-tvrel]').forEach(e => e.textContent = relogioTV(pos));
     const fimEm = box.querySelector('[data-tvfim]'); if (fimEm) fimEm.textContent = terminaTV(a);
@@ -2758,6 +2797,15 @@ function terminaTV(a) {
 function desenhaControleTV() {
   const box = $('sheet')?.querySelector('[data-controle-tv]'); const a = tvAgora;
   if (!box || !a) return;
+  const topo = `<div class="ctv-topo"><button class="ctv-x" data-ctv="fecha" aria-label="Fechar o controle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      <span class="ctv-onde"><small>Na TV da sala</small><b>Modo TV ligado</b></span>
+      <button class="ctv-sair" data-ctv="sair">Sair do modo TV</button></div>`;
+  if (!a.titulo) {
+    box.innerHTML = `<div class="ctv">${topo}
+      <div class="ctv-vazio">${ICO_TV}<b>O Pipoca está aberto na TV</b><span>Nada tocando agora. Escolha um filme ou episódio aqui no celular e aperte Assistir: ele começa na TV.</span></div>
+      <button class="ctv-perg" data-ctv="perg">${ICO_IA}<span>Pergunte ou mande na TV…</span><i>${ICO_MICTV}</i></button></div>`;
+    return;
+  }
   const pos = posicaoTV(a), prog = a.duracao > 0 ? Math.min(100, pos / a.duracao * 100) : 0;
   const fundo = imagemTV(a);
   const original = LINGUAS_TV[String(a.original || '').toLowerCase()] || '';
@@ -2771,9 +2819,7 @@ function desenhaControleTV() {
   const todas = (lista, tipo) => `<div class="ctv-todas">${(lista || []).map(f => botao('ctv-op', `data-${tipo}="${f.id}"`, !!f.sel, esc(f.nome))).join('')}</div>`;
   const selos = (a.selos || []).map(x => `<span class="ctv-selo${x.on ? '' : ' apagado'}">${esc(x.t)}</span>`).join('');
   box.innerHTML = `<div class="ctv">
-    <div class="ctv-topo"><button class="ctv-x" data-ctv="fecha" aria-label="Fechar o controle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
-      <span class="ctv-onde"><small>Na TV da sala</small><b>Modo TV ligado</b></span>
-      <button class="ctv-sair" data-ctv="sair">Sair do modo TV</button></div>
+    ${topo}
     <div class="ctv-capa"${fundo ? ` style="background-image:url('${esc(fundo)}')"` : ''}><div class="ctv-capatxt">
       <b class="ctv-tit">${esc(a.titulo)}</b>${a.temporada && a.episodio ? `<span class="ctv-ep">${sxe(a.temporada, a.episodio)}</span>` : ''}
       ${selos ? `<div class="ctv-selos">${selos}</div>` : ''}</div></div>
@@ -2850,7 +2896,7 @@ document.addEventListener('click', e => {
   setInterval(() => { if (!document.hidden) lerTVAgora(); }, 5000);
   // O relógio da barrinha anda sozinho entre uma leitura e outra.
   setInterval(() => {
-    const a = tvAgora; if (!a || !modoTV || document.hidden) return;
+    const a = tvAgora; if (!a || !a.titulo || !modoTV || document.hidden) return;
     const pos = posicaoTV(a);
     document.querySelectorAll('#tvBarra [data-tvrel], #resIA [data-tvrel]').forEach(x => x.textContent = relogioTV(pos));
     document.querySelectorAll('#tvBarra [data-tvprog], #resIA [data-tvprog]').forEach(x => x.style.width = (a.duracao > 0 ? Math.min(100, pos / a.duracao * 100) : 0).toFixed(1) + '%');
@@ -3390,7 +3436,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612300224';
+const VERSAO = '202612301728';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;

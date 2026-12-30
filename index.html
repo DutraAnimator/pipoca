@@ -6,7 +6,7 @@
 <title>Pipoca</title>
 <meta name="description" content="Sugestões de filmes, séries, animações, animes e documentários para a casa: arraste para a direita o que quer ver, para a esquerda o que já viu.">
 <meta name="theme-color" content="#17080d">
-<script src="tema.js?v=202612300224"></script>
+<script src="tema.js?v=202612301728"></script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -436,6 +436,9 @@ button.cartaNoite img{pointer-events:none;-webkit-user-drag:none}
 .tvb-txt b{font-size:15px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tvb-txt small{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:700;color:var(--visto);font-variant-numeric:tabular-nums}
 .tvb-txt .tvvivo,.ctv .tvvivo{width:7px;height:7px;border-radius:50%;background:currentColor;animation:tvvivo 1.4s ease-in-out infinite;flex:none}
+.tvb-logo{display:flex;align-items:center;justify-content:center;color:var(--quero)}.tvb-logo svg{width:24px;height:24px}
+.ctv-vazio{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:34px 18px;border-radius:20px;background:var(--panel);color:var(--mut);line-height:1.45}
+.ctv-vazio svg{width:40px;height:40px;color:var(--quero)}.ctv-vazio b{font-size:18px;color:var(--ink)}
 .tvb-ia,.tvb-play{width:44px;height:44px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center}
 .tvb-ia{background:var(--line);color:var(--quero)}.tvb-ia svg{width:20px;height:20px}
 .tvb-play{background:var(--quero);color:var(--sobre,#fff)}.tvb-play svg{width:20px;height:20px}
@@ -501,7 +504,7 @@ body.modotv .toast{bottom:calc(150px + env(safe-area-inset-bottom,0px))}
 <script src="config.js"></script>
 <script src="vendor/supabase.js"></script>
 <script src="vendor/qrcode.js" defer></script>
-<script src="app.js?v=202612300224"></script>
+<script src="app.js?v=202612301728"></script>
 <style>
 /* Tela grande e deitada (Tesla, computador, TV): o Pipoca ocupa a tela toda, como na Apple TV.
    As seções vão para uma coluna à esquerda e tudo cresce. */
