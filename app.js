@@ -2789,6 +2789,40 @@ function abreControleTV() {
     box.querySelectorAll('[data-tvprog]').forEach(e => e.style.width = (a.duracao > 0 ? Math.min(100, pos / a.duracao * 100) : 0).toFixed(1) + '%');
   }, 1000);
 }
+// Na pausa, como na roda da TV: quem dirigiu (e os filmes dele) e os títulos semelhantes.
+const pausaExtrasCache = new Map();
+let ctvExtras = null;
+function extrasDaPausaTV(a) {
+  const k = a?.imdb || ''; if (!k) return Promise.resolve(null);
+  if (pausaExtrasCache.has(k)) return pausaExtrasCache.get(k);
+  const p = (async () => {
+    const f = await tmdb(`/find/${k}`, { external_source: 'imdb_id' }).catch(() => null);
+    const r = f?.movie_results?.[0] ? { ...f.movie_results[0], media_type: 'movie' } : f?.tv_results?.[0] ? { ...f.tv_results[0], media_type: 'tv' } : null;
+    const x = r && norm(r, r.media_type); if (!x) return null;
+    const [cred, det] = await Promise.all([tmdb(`/${x.midia}/${x.id}/credits`).catch(() => null), x.midia === 'tv' ? tmdb(`/tv/${x.id}`).catch(() => null) : null]);
+    let d = (cred?.crew || []).find(c => c.job === 'Director'), papel = 'dir';
+    if (!d && det?.created_by?.length) { d = det.created_by[0]; papel = 'criador'; }
+    const lista = async c => ((await tmdb(c).catch(() => null))?.results || []).map(i => norm(i, x.midia)).filter(Boolean);
+    let sem = await lista(`/${x.midia}/${x.id}/recommendations`);
+    if (sem.length < 6) sem = sem.concat(await lista(`/${x.midia}/${x.id}/similar`));
+    const ja = new Set();
+    sem = sem.filter(i => i.poster && i.id !== x.id && !ja.has(i.id) && ja.add(i.id)).slice(0, 12);
+    return { x, dir: d ? { id: d.id, nome: d.name, foto: d.profile_path || null, papel } : null, sem };
+  })();
+  pausaExtrasCache.set(k, p);
+  return p;
+}
+function desenhaPausaTV(box, a) {
+  const el = box.querySelector('[data-ctvpausa]'); if (!el) return;
+  extrasDaPausaTV(a).then(e => {
+    if (!el.isConnected) return;
+    ctvExtras = e;
+    if (!e || (!e.dir && !e.sem.length)) { el.remove(); return; }
+    el.innerHTML = (e.dir ? `<button class="ctv-dir" data-ctvdir>${e.dir.foto ? `<span class="ctv-dirfoto" style="background-image:url('${esc(img(e.dir.foto, 'w185'))}')"></span>` : `<span class="ctv-dirfoto">${esc(e.dir.nome.slice(0, 1))}</span>`}
+        <span class="ctv-dirtxt"><small>${e.dir.papel === 'dir' ? 'Direção' : 'Criação'}</small><b>${esc(e.dir.nome)}</b><i>Ver os filmes</i></span></button>` : '')
+      + (e.sem.length ? `<h4>Semelhantes</h4><div class="fil">${e.sem.map((i, n) => `<button class="pc" data-ctvsem="${n}"><span class="th">${capaHTML(i, 'w185')}</span><b>${esc(i.titulo)}</b><small>${[i.ano, tipo(i)].filter(Boolean).map(esc).join(' · ')}</small></button>`).join('')}</div>` : '');
+  });
+}
 function terminaTV(a) {
   if (!(a.duracao > 0)) return '';
   const d = new Date(Date.now() + Math.max(0, a.duracao - posicaoTV(a)) * 1000);
@@ -2797,6 +2831,11 @@ function terminaTV(a) {
 function desenhaControleTV() {
   const box = $('sheet')?.querySelector('[data-controle-tv]'); const a = tvAgora;
   if (!box || !a) return;
+  // A TV manda o estado a cada poucos segundos: só redesenha quando algo mudou (o tempo anda sozinho),
+  // para não piscar nem voltar a lista de semelhantes para o começo.
+  const assin = JSON.stringify([a.titulo, a.temporada, a.episodio, !!a.pausado, a.audios, a.legendas, a.selos, a.original, a.imagem, ctvTodas, ctvJeito]);
+  if (box.dataset.assin === assin) return;
+  box.dataset.assin = assin;
   const topo = `<div class="ctv-topo"><button class="ctv-x" data-ctv="fecha" aria-label="Fechar o controle"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
       <span class="ctv-onde"><small>Na TV da sala</small><b>Modo TV ligado</b></span>
       <button class="ctv-sair" data-ctv="sair">Sair do modo TV</button></div>`;
@@ -2830,17 +2869,21 @@ function desenhaControleTV() {
       <button class="ctv-play" data-tv="pausa" aria-label="${a.pausado ? 'Continuar' : 'Pausar'}">${a.pausado ? ICO_PLAYTV : ICO_PAUSA}</button>
       <button class="ctv-10" data-tv="avancar" aria-label="Avançar 10 segundos"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7"/><path d="M21 3v5h-5"/></svg><small>10</small></button>
     </div>
+    ${a.pausado ? '<div class="ctv-pausa" data-ctvpausa><p class="sub">Carregando o diretor e os semelhantes…</p></div>' : ''}
     <h4>Áudio</h4><div class="ctv-ops${audios.length <= 3 ? ' seg' : ''}">${audios.join('') || '<span class="sub">Uma faixa só.</span>'}</div>${ctvTodas.au ? todas(a.audios, 'au') : ''}
     <h4>Legenda</h4><div class="ctv-ops">${legendas.join('')}</div>${ctvTodas.le ? todas(a.legendas, 'le') : ''}
     <h4>Jeito da legenda</h4><div class="ctv-jeitos">${JEITOS_TV.map((j, i) => `<button class="ctv-jeito" data-es="${i}" aria-pressed="${ctvJeito === i}"><span style="${j[2]}">Aa</span><small>${j[0]}</small></button>`).join('')}</div>
     <button class="ctv-perg" data-ctv="perg">${ICO_IA}<span>Pergunte ou mande na TV…</span><i>${ICO_MICTV}</i></button>
   </div>`;
+  if (a.pausado) desenhaPausaTV(box, a);
 }
 function cliqueControleTV(e) {
   const box = e.target.closest('[data-controle-tv]'); if (!box) return;
   const a = tvAgora; if (!a) return;
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.ctv === 'fecha') { fecha(); return; }
+  if (b.hasAttribute('data-ctvdir') && ctvExtras?.dir) { const d = ctvExtras.dir; abrePessoa(d.id, d.nome, d.papel === 'dir' ? 'dir' : 'criador'); return; }
+  if (b.dataset.ctvsem != null && ctvExtras?.sem) { abreFicha({ ...ctvExtras.sem[+b.dataset.ctvsem] }); return; }
   if (b.dataset.ctv === 'sair') { fecha(); saiModoTV(true); return; }
   if (b.dataset.ctv === 'perg') { fecha(); vaiPara('buscar'); setTimeout(() => $('qBusca')?.focus(), 60); return; }
   if (b.dataset.tv === 'voltar') { pedidoTV({ acao: 'voltar', segundos: 10 }); a.posicao = Math.max(0, posicaoTV(a) - 10); a.quando = Date.now(); desenhaControleTV(); return; }
@@ -3436,7 +3479,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612301728';
+const VERSAO = '202612310010';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;
