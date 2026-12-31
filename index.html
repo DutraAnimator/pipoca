@@ -6,7 +6,7 @@
 <title>Pipoca</title>
 <meta name="description" content="Sugestões de filmes, séries, animações, animes e documentários para a casa: arraste para a direita o que quer ver, para a esquerda o que já viu.">
 <meta name="theme-color" content="#17080d">
-<script src="tema.js?v=202612310010"></script>
+<script src="tema.js?v=202612310024"></script>
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -486,9 +486,28 @@ body.modotv .toast{bottom:calc(150px + env(safe-area-inset-bottom,0px))}
 .ctv-dir{display:flex;align-items:center;gap:12px;padding:10px;border-radius:16px;background:var(--panel);text-align:left;color:var(--ink)}
 .ctv-dirfoto{width:56px;height:56px;border-radius:50%;flex:none;background:var(--line) center/cover no-repeat;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:20px}
 .ctv-dirtxt{display:flex;flex-direction:column;line-height:1.3}.ctv-dirtxt small{font-size:12px;font-weight:700;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}.ctv-dirtxt b{font-size:16px}.ctv-dirtxt i{font-style:normal;font-size:13px;font-weight:700;color:var(--quero)}
-.ctv-perg{display:flex;align-items:center;gap:12px;min-height:56px;margin-top:4px;padding:0 8px 0 18px;border-radius:28px;background:var(--panel);border:1px solid var(--line);color:var(--mut);font-size:15px;font-weight:600;text-align:left}
-.ctv-perg>svg{width:20px;height:20px;color:var(--quero);flex:none}.ctv-perg span{flex:1}
-.ctv-perg i{width:40px;height:40px;border-radius:50%;background:var(--quero);color:var(--sobre,#fff);display:flex;align-items:center;justify-content:center}.ctv-perg i svg{width:18px;height:18px}
+.ctv-perg{display:flex;align-items:center;gap:8px;min-height:56px;margin-top:4px;padding:0 6px 0 18px;border-radius:28px;background:var(--panel);border:1px solid var(--line)}
+.ctv-pergtxt{flex:1;display:flex;align-items:center;gap:12px;min-height:52px;color:var(--mut);font-size:15px;font-weight:600;text-align:left}
+.ctv-pergtxt svg{width:20px;height:20px;color:var(--quero);flex:none}
+.ctv-mic,.conv-mic{width:44px;height:44px;border-radius:50%;flex:none;background:var(--quero);color:var(--sobre,#fff);display:flex;align-items:center;justify-content:center}.ctv-mic svg,.conv-mic svg{width:20px;height:20px}
+.conv-mic.vivo{animation:micvivo 1.4s ease-in-out infinite}
+@keyframes micvivo{0%,100%{box-shadow:0 0 0 0 color-mix(in srgb,var(--quero) 55%,transparent)}50%{box-shadow:0 0 0 10px transparent}}
+@media (prefers-reduced-motion:reduce){.conv-mic.vivo{animation:none}}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+/* A conversa com o Pipoca, numa tela só */
+.sheet.convsheet{background:var(--bg);height:92%;max-height:92%;overflow:hidden;display:flex;flex-direction:column;padding-bottom:0}
+.conv{flex:1;min-height:0;display:flex;flex-direction:column;text-align:left}
+.conv-topo{display:flex;align-items:center;gap:10px;padding:14px 16px 10px;flex:none}
+.conv-topo .iaQuem{flex:1}.conv-topo .iaQuem b{font-size:16px}
+.conv-av{width:38px;height:38px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;font-weight:800;color:#17080d;overflow:hidden}.conv-av img{width:100%;height:100%;object-fit:cover}
+.conv-msgs{flex:1;min-height:0;overflow-y:auto;padding:4px 16px 10px;-webkit-overflow-scrolling:touch}
+.conv-vazio{display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center;padding:40px 20px;color:var(--mut);line-height:1.45}
+.conv-vazio svg{width:34px;height:34px;color:var(--quero)}.conv-vazio b{font-size:20px;color:var(--ink)}
+.conv-base{flex:none;display:flex;flex-direction:column;gap:8px;padding:8px 16px max(14px,env(safe-area-inset-bottom,0px));border-top:1px solid var(--line);background:var(--bg)}
+.conv-base .sugs{margin:0}.conv-base .sugs:empty,#convVivo:empty{display:none}
+.conv-base .aoVivo{margin:0}
+.conv-campo{display:flex;align-items:center;gap:8px;min-height:56px;padding:0 6px 0 18px;border-radius:28px;background:var(--panel);border:1px solid var(--line)}
+.conv-campo input{flex:1;min-width:0;height:48px;border:0;background:transparent;color:var(--ink);font:inherit;font-size:16px;outline:none}
 /* A conversa no modo TV: o filme preso no topo, os atalhos e as confirmações */
 .iaTV{position:sticky;top:0;z-index:2;display:flex;align-items:center;gap:8px;margin:0 0 10px;padding:0 8px 0 10px;min-height:64px;border-radius:18px;background:var(--panel);border:1px solid var(--line);overflow:hidden}
 .iaTV-abre{flex:1;min-width:0;display:flex;align-items:center;gap:10px;min-height:62px;text-align:left;color:var(--ink)}
@@ -510,7 +529,7 @@ body.modotv .toast{bottom:calc(150px + env(safe-area-inset-bottom,0px))}
 <script src="config.js"></script>
 <script src="vendor/supabase.js"></script>
 <script src="vendor/qrcode.js" defer></script>
-<script src="app.js?v=202612310010"></script>
+<script src="app.js?v=202612310024"></script>
 <style>
 /* Tela grande e deitada (Tesla, computador, TV): o Pipoca ocupa a tela toda, como na Apple TV.
    As seções vão para uma coluna à esquerda e tudo cresce. */

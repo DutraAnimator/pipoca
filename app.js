@@ -1670,13 +1670,13 @@ function rolaConversa() {
   ultima?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
 }
 // No modo TV, o filme da TV fica preso no topo da conversa, com atalhos do que mais se pede.
-function cartaoTVConversa() {
+function cartaoTVConversa(comSugs = true) {
   const a = tvAgora; if (!modoTVAtivo()) return '';
   if (!a.titulo) {
     const sugs = ['O que a gente assiste hoje?', 'Continua a série na TV', 'Uma comédia na TV'];
     return `<div class="iaTV" data-tvconv><button class="iaTV-abre" data-tvc="abre"><span class="tvb-img tvb-logo">${ICO_TV}</span>
         <span class="tvb-txt"><small class="iaTV-onde">${ICO_TV}NA TV DA SALA</small><b>Pipoca aberto · nada tocando</b></span></button></div>
-      <div class="sugs">${sugs.map(t => `<button class="chip" data-sug="${esc(t)}">${esc(t)}</button>`).join('')}</div>`;
+      ${comSugs ? `<div class="sugs">${sugs.map(t => `<button class="chip" data-sug="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}`;
   }
   const pos = posicaoTV(a), prog = a.duracao > 0 ? Math.min(100, pos / a.duracao * 100) : 0, fundo = imagemTV(a);
   const sugs = ['O que eu perdi?', 'Legenda maior', a.pausado ? 'Continua' : 'Pausa', 'Quem é esse?'];
@@ -1684,16 +1684,22 @@ function cartaoTVConversa() {
       <span class="tvb-txt"><small class="iaTV-onde">${ICO_TV}NA TV DA SALA</small><b>${esc(a.titulo)}${a.temporada && a.episodio ? ' · ' + sxe(a.temporada, a.episodio) : ''} · <span data-tvrel>${relogioTV(pos)}</span></b></span></button>
       <button class="tvb-play" data-tvc="pausa" aria-label="${a.pausado ? 'Continuar na TV' : 'Pausar a TV'}">${a.pausado ? ICO_PLAYTV : ICO_PAUSA}</button>
       <i class="tvb-prog" data-tvprog style="width:${prog.toFixed(1)}%"></i></div>
-    <div class="sugs">${sugs.map(t => `<button class="chip" data-sug="${esc(t)}">${esc(t)}</button>`).join('')}</div>`;
+    ${comSugs ? `<div class="sugs">${sugs.map(t => `<button class="chip" data-sug="${esc(t)}">${esc(t)}</button>`).join('')}</div>` : ''}`;
 }
+const vivoHTML = () => aoVivo ? `<div class="aoVivo" data-estado="${aoVivo.estado}"><span class="ponto"></span><b>Ao vivo</b><span>${
+    aoVivo.estado === 'conectando' ? 'conectando…' : aoVivo.estado === 'falando' ? 'o Pipoca está falando' : 'pode falar'}</span><button class="chip" id="iaEncerra">Encerrar</button></div>` : '';
 function desenhaIA() {
+  desenhaConversa();
   const el = $('resIA'); if (!el) return false;
   const naFicha = $('fIAr');
   if (!iaChat.length && !aoVivo) { el.innerHTML = cartaoTVConversa(); if (naFicha) naFicha.innerHTML = ''; return false; }
-  const vivo = aoVivo ? `<div class="aoVivo" data-estado="${aoVivo.estado}"><span class="ponto"></span><b>Ao vivo</b><span>${
-    aoVivo.estado === 'conectando' ? 'conectando…' : aoVivo.estado === 'falando' ? 'o Pipoca está falando' : 'pode falar'}</span><button class="chip" id="iaEncerra">Encerrar</button></div>` : '';
-  el.innerHTML = cartaoTVConversa() + `<div class="iaTopo">${ICO_IA}<span class="iaQuem">Conversa com o Pipoca<small>${ICO_CADEADO}Só você vê esta conversa</small></span><button class="chip" id="iaTV" aria-pressed="${iaNaTV}" title="Cada resposta aparece também na TV">${ICO_TV}<span>Na TV</span></button><button class="chip" id="iaNova">Nova conversa</button></div>` + vivo +
-    iaChat.map((t, i) => (t.pergunta ? `<div class="bolha eu">${t.vivo ? '🎙 ' : ''}${esc(t.pergunta)}</div>` : '') + (
+  el.innerHTML = cartaoTVConversa() + `<div class="iaTopo">${ICO_IA}<span class="iaQuem">Conversa com o Pipoca<small>${ICO_CADEADO}Só você vê esta conversa</small></span><button class="chip" id="iaTV" aria-pressed="${iaNaTV}" title="Cada resposta aparece também na TV">${ICO_TV}<span>Na TV</span></button><button class="chip" id="iaNova">Nova conversa</button></div>` + vivoHTML() + bolhasIA();
+  // A mesma conversa aparece na ficha, quando o Perguntar dela está aberto.
+  if (naFicha) { naFicha.innerHTML = el.innerHTML; naFicha.scrollTop = naFicha.scrollHeight; }
+  return true;
+}
+function bolhasIA() {
+  return iaChat.map((t, i) => (t.pergunta ? `<div class="bolha eu">${t.vivo ? '🎙 ' : ''}${esc(t.pergunta)}</div>` : '') + (
       t.vivo && !t.texto && !t.itens.length ? ''
       : t.texto != null
         ? `<div class="bolha pipoca">${ICO_IA}<span class="txt">${esc(t.texto)}</span></div>` + (t.feitos?.length
@@ -1701,10 +1707,52 @@ function desenhaIA() {
           ? `<div class="grade iagrade">${t.itens.map((s, n) => `<button class="pc" data-ia="${i}:${n}"><span class="th">${capaHTML(s.x, 'w185')}</span><b>${esc(s.x.titulo)}</b><small>${esc(s.motivo || [s.x.ano, tipo(s.x)].filter(Boolean).join(' · '))}</small></button>`).join('')}</div>` : '')
         : t.erro ? `<div class="bolha pipoca erro">${esc(t.erro)}</div>`
         : `<p class="iapensa">${ICO_IA}Pensando…</p>`)).join('');
-  // A mesma conversa aparece na ficha, quando o Perguntar dela está aberto.
-  if (naFicha) { naFicha.innerHTML = el.innerHTML; naFicha.scrollTop = naFicha.scrollHeight; }
-  return true;
 }
+
+// ---------- A conversa com o Pipoca, numa tela só: a TV presa no topo, as mensagens, e embaixo os
+// atalhos, o campo e o microfone (o ao vivo fica ali mesmo, embaixo).
+function abreConversa(vivo = false) {
+  const p = perfil(eu);
+  abre(`<div class="conv" data-conversa>
+    <div class="conv-topo"><button class="ctv-x" data-conv="fecha" aria-label="Fechar a conversa"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button>
+      <span class="conv-av" style="background:${esc(p.cor || 'var(--quero)')}">${avDentro(p)}</span>
+      <span class="iaQuem"><b>Você e o Pipoca</b><small>${ICO_CADEADO}Só você vê esta conversa</small></span>
+      <button class="chip" data-conv="nova">Nova</button></div>
+    <div class="conv-msgs" id="convMsgs"></div>
+    <div class="conv-base"><div id="convVivo"></div><div class="sugs" id="convSugs"></div>
+      <form class="conv-campo" id="convForm"><label for="convQ" class="sr">Pergunte ou mande na TV</label>
+        <input id="convQ" placeholder="${modoTVAtivo() ? 'Pergunte ou mande na TV…' : 'Pergunte ao Pipoca…'}" enterkeyhint="send" autocomplete="off" autocorrect="on">
+        <button type="button" class="conv-mic" id="convMic" aria-label="Conversar ao vivo">${ICO_MICTV}</button></form></div>
+  </div>`);
+  $('sheet').classList.add('convsheet');
+  $('convForm').onsubmit = e => { e.preventDefault(); const q = $('convQ').value.trim(); if (!q) return; $('convQ').value = ''; $('convQ').blur(); perguntarNaBusca(q); };
+  $('convMic').onclick = () => abreAoVivo();
+  desenhaConversa();
+  if (vivo && !aoVivo) abreAoVivo();
+  else if (!vivo) setTimeout(() => $('convQ')?.focus(), 80);
+}
+function desenhaConversa() {
+  const msgs = $('convMsgs'); if (!msgs) return;
+  const tv = cartaoTVConversa(false);
+  msgs.innerHTML = tv + (iaChat.length ? bolhasIA()
+    : `<div class="conv-vazio">${ICO_IA}<b>Oi, ${esc(nome(eu))}!</b><span>${modoTVAtivo() ? 'Pergunte do filme, peça para pausar, voltar, trocar a legenda ou colocar outro título na TV.' : 'Peça uma sugestão, pergunte de um filme ou mande algo para a TV.'}</span></div>`);
+  msgs.scrollTop = msgs.scrollHeight;
+  $('convVivo').innerHTML = vivoHTML();
+  const a = tvAgora;
+  const sugs = modoTVAtivo() && a.titulo ? ['O que eu perdi?', 'Legenda maior', a.pausado ? 'Continua' : 'Pausa', 'Quem é esse?']
+    : modoTVAtivo() ? ['O que a gente assiste hoje?', 'Continua a série na TV', 'Uma comédia na TV']
+    : ['O que a gente assiste hoje?', 'Um filme curto pra hoje', 'Algo parecido com o último'];
+  $('convSugs').innerHTML = iaChat.length > 6 ? '' : sugs.map(t => `<button class="chip" data-sug="${esc(t)}">${esc(t)}</button>`).join('');
+  const mic = $('convMic');
+  if (mic) { mic.classList.toggle('vivo', !!aoVivo); mic.setAttribute('aria-label', aoVivo ? 'Encerrar o ao vivo' : 'Conversar ao vivo'); }
+}
+$('sheet').addEventListener('click', e => {
+  const box = e.target.closest('[data-conversa]'); if (!box) return;
+  const b = e.target.closest('[data-conv]');
+  if (b?.dataset.conv === 'fecha') { fecha(); return; }
+  if (b?.dataset.conv === 'nova') { encerraAoVivo(); iaLimpa(); desenhaBusca(); desenhaIA(); return; }
+  if (e.target.closest('#convMsgs, #convSugs, #convVivo')) iaClique(e);
+});
 function iaClique(e) {
   if (e.target.closest('#iaEncerra')) { encerraAoVivo(); return; }
   const tvc = e.target.closest('[data-tvc]');
@@ -1722,13 +1770,9 @@ function iaClique(e) {
   const s = iaChat[i]?.itens[n]; if (s) abreFicha({ ...s.x });
 }
 $('resIA').addEventListener('click', iaClique);
-$('bAoVivo').addEventListener('click', e => { e.preventDefault(); abreAoVivo(); });
+$('bAoVivo').addEventListener('click', e => { e.preventDefault(); abreConversa(true); });
 
-$('perguntarTopo').addEventListener('click', () => {
-  vaiPara('buscar');
-  const q = $('qBusca');
-  setTimeout(() => { q.focus(); }, 60);
-});
+$('perguntarTopo').addEventListener('click', () => abreConversa());
 
 // ---------- Ao vivo: conversa por voz em tempo real com o assistente (Gemini Live API).
 // O microfone vai em áudio de 16 kHz pelo WebSocket; a voz do Pipoca volta em 24 kHz e toca aqui.
@@ -2842,7 +2886,7 @@ function desenhaControleTV() {
   if (!a.titulo) {
     box.innerHTML = `<div class="ctv">${topo}
       <div class="ctv-vazio">${ICO_TV}<b>O Pipoca está aberto na TV</b><span>Nada tocando agora. Escolha um filme ou episódio aqui no celular e aperte Assistir: ele começa na TV.</span></div>
-      <button class="ctv-perg" data-ctv="perg">${ICO_IA}<span>Pergunte ou mande na TV…</span><i>${ICO_MICTV}</i></button></div>`;
+      <div class="ctv-perg"><button class="ctv-pergtxt" data-ctv="perg">${ICO_IA}<span>Pergunte ou mande na TV…</span></button><button class="ctv-mic" data-ctv="vivo" aria-label="Falar com o Pipoca ao vivo">${ICO_MICTV}</button></div></div>`;
     return;
   }
   const pos = posicaoTV(a), prog = a.duracao > 0 ? Math.min(100, pos / a.duracao * 100) : 0;
@@ -2873,7 +2917,7 @@ function desenhaControleTV() {
     <h4>Áudio</h4><div class="ctv-ops${audios.length <= 3 ? ' seg' : ''}">${audios.join('') || '<span class="sub">Uma faixa só.</span>'}</div>${ctvTodas.au ? todas(a.audios, 'au') : ''}
     <h4>Legenda</h4><div class="ctv-ops">${legendas.join('')}</div>${ctvTodas.le ? todas(a.legendas, 'le') : ''}
     <h4>Jeito da legenda</h4><div class="ctv-jeitos">${JEITOS_TV.map((j, i) => `<button class="ctv-jeito" data-es="${i}" aria-pressed="${ctvJeito === i}"><span style="${j[2]}">Aa</span><small>${j[0]}</small></button>`).join('')}</div>
-    <button class="ctv-perg" data-ctv="perg">${ICO_IA}<span>Pergunte ou mande na TV…</span><i>${ICO_MICTV}</i></button>
+    <div class="ctv-perg"><button class="ctv-pergtxt" data-ctv="perg">${ICO_IA}<span>Pergunte ou mande na TV…</span></button><button class="ctv-mic" data-ctv="vivo" aria-label="Falar com o Pipoca ao vivo">${ICO_MICTV}</button></div>
   </div>`;
   if (a.pausado) desenhaPausaTV(box, a);
 }
@@ -2885,7 +2929,8 @@ function cliqueControleTV(e) {
   if (b.hasAttribute('data-ctvdir') && ctvExtras?.dir) { const d = ctvExtras.dir; abrePessoa(d.id, d.nome, d.papel === 'dir' ? 'dir' : 'criador'); return; }
   if (b.dataset.ctvsem != null && ctvExtras?.sem) { abreFicha({ ...ctvExtras.sem[+b.dataset.ctvsem] }); return; }
   if (b.dataset.ctv === 'sair') { fecha(); saiModoTV(true); return; }
-  if (b.dataset.ctv === 'perg') { fecha(); vaiPara('buscar'); setTimeout(() => $('qBusca')?.focus(), 60); return; }
+  if (b.dataset.ctv === 'perg') { abreConversa(); return; }
+  if (b.dataset.ctv === 'vivo') { abreConversa(true); return; }
   if (b.dataset.tv === 'voltar') { pedidoTV({ acao: 'voltar', segundos: 10 }); a.posicao = Math.max(0, posicaoTV(a) - 10); a.quando = Date.now(); desenhaControleTV(); return; }
   if (b.dataset.tv === 'avancar') { pedidoTV({ acao: 'avancar', segundos: 10 }); a.posicao = posicaoTV(a) + 10; a.quando = Date.now(); desenhaControleTV(); return; }
   if (b.dataset.tv === 'pausa') { pausaTV(); return; }
@@ -2934,7 +2979,7 @@ document.addEventListener('click', e => {
     const b = e.target.closest('[data-tvb]'); if (!b) return;
     if (b.dataset.tvb === 'abre') abreControleTV();
     else if (b.dataset.tvb === 'pausa') pausaTV();
-    else if (b.dataset.tvb === 'ia') { vaiPara('buscar'); setTimeout(() => $('qBusca')?.focus(), 60); }
+    else if (b.dataset.tvb === 'ia') abreConversa();
   });
   setInterval(() => { if (!document.hidden) lerTVAgora(); }, 5000);
   // O relógio da barrinha anda sozinho entre uma leitura e outra.
@@ -3479,7 +3524,7 @@ async function tmdbDemo(path, params) {
 
 // Sempre a versão mais nova em todos os aparelhos: ao voltar para o Pipoca (o app do iPhone
 // fica aberto por dias), confere se saiu versão nova e recarrega sozinho.
-const VERSAO = '202612310010';
+const VERSAO = '202612310024';
 let versaoVista = 0;
 async function confereVersao() {
   if (document.hidden || Date.now() - versaoVista < 60000) return;
